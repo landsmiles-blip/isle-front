@@ -1,0 +1,948 @@
+import { getPolygonsBounds, transformPointBetweenBounds } from '../game/geometry';
+import { getRegionContinent } from '../game/levels';
+import type { Simulation } from '../game/simulation';
+import {
+  computeViewport,
+  worldToScreen,
+  type DragState,
+  type Faction,
+  type Island,
+  type PinSkinId,
+  type Point2D,
+  type SimEvent,
+  type TroopUnit,
+  type ViewportTransform,
+} from '../game/types';
+
+interface FactionPalette {
+  fill: string;
+  pin: string;
+  pinBorder: string;
+  unitFill: string;
+  spark: string;
+}
+
+const SEA_BG = '#DCE4EA';
+
+const PALETTES: Record<Faction, FactionPalette> = {
+  player: {
+    fill: '#60A5FA',
+    pin: '#1D4ED8',
+    pinBorder: '#FFFFFF',
+    unitFill: '#1D4ED8',
+    spark: '#93C5FD',
+  },
+  red: {
+    fill: '#F87171',
+    pin: '#B91C1C',
+    pinBorder: '#FFFFFF',
+    unitFill: '#B91C1C',
+    spark: '#FCA5A5',
+  },
+  green: {
+    fill: '#4ADE80',
+    pin: '#15803D',
+    pinBorder: '#FFFFFF',
+    unitFill: '#15803D',
+    spark: '#86EFAC',
+  },
+  purple: {
+    fill: '#C084FC',
+    pin: '#7E22CE',
+    pinBorder: '#FFFFFF',
+    unitFill: '#7E22CE',
+    spark: '#E9D5FF',
+  },
+  neutral: {
+    fill: '#9CA3AF',
+    pin: '#FFFFFF',
+    pinBorder: '#64748B',
+    unitFill: '#64748B',
+    spark: '#E2E8F0',
+  },
+};
+
+interface BurstParticle {
+  nx: number;
+  ny: number;
+  vx: number;
+  vy: number;
+  life: number;
+  maxLife: number;
+  size: number;
+  color: string;
+}
+
+interface ShockwaveRing {
+  nx: number;
+  ny: number;
+  baseRadius: number;
+  life: number;
+  maxLife: number;
+  color: string;
+}
+
+/**
+ * High-DPI Canvas 2D renderer for IsleFront's anti-fatigue interlocking
+ * fictional continents, skinned pins, 3-wide marching phalanxes, and clean VFX.
+ */
+export class CanvasRenderer {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private viewport: ViewportTransform;
+  private dpr = 1;
+  private selectedSkin: PinSkinId = 'classic';
+
+  private particles: BurstParticle[] = [];
+  private shockwaves: ShockwaveRing[] = [];
+  private animTime = 0;
+  private introTimer = 0.3;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    const context = canvas.getContext('2d', { alpha: false });
+    if (!context) {
+      throw new Error('Failed to initialize 2D canvas context');
+    }
+    this.ctx = context;
+    this.viewport = computeViewport(window.innerWidth, window.innerHeight);
+    this.resize();
+  }
+
+  public getViewport(): ViewportTransform {
+    return this.viewport;
+  }
+
+  public setSelectedSkin(skin: PinSkinId): void {
+    this.selectedSkin = skin;
+  }
+
+  public clearEffects(): void {
+    this.particles = [];
+    this.shockwaves = [];
+  }
+
+  public triggerIntroSettle(): void {
+    this.introTimer = 0.3;
+  }
+
+  public resize(): void {
+    const rect = this.canvas.getBoundingClientRect();
+    const cssW = Math.max(1, Math.round(rect.width || window.innerWidth));
+    const cssH = Math.max(1, Math.round(rect.height || window.innerHeight));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+
+    const targetW = Math.round(cssW * dpr);
+    const targetH = Math.round(cssH * dpr);
+
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH || this.dpr !== dpr) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
+      this.dpr = dpr;
+    }
+
+    this.viewport = computeViewport(cssW, cssH);
+  }
+
+  public processEvents(events: readonly SimEvent[]): void {
+    for (const evt of events) {
+      if (evt.type === 'capture') {
+        this.spawnCaptureFx(evt.nx, evt.ny, evt.newFaction);
+      } else if (evt.type === 'clash') {
+        this.spawnClashFx(evt.nx, evt.ny, evt.factionA, evt.factionB);
+      } else if (evt.type === 'gameOver' && evt.outcome === 'victory') {
+        this.spawnVictoryConfetti();
+      }
+    }
+  }
+
+  public render(sim: Simulation, drag: DragState, dt: number): void {
+    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    this.animTime += safeDt;
+    this.introTimer = Math.max(0, this.introTimer - safeDt);
+    this.resize();
+    this.updateEffects(safeDt);
+
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    // 1. Calm edge-to-edge slate-blue sea (zero black bars)
+    ctx.fillStyle = SEA_BG;
+    ctx.fillRect(0, 0, this.viewport.viewW, this.viewport.viewH);
+
+    // 2. Smooth 300ms subtle zoom-in settle around playfield center
+    const introProgress = 1 - this.introTimer / 0.3;
+    const ease = 1 - Math.pow(1 - introProgress, 3);
+    const zoom = 0.92 + 0.08 * ease;
+    const centerX = this.viewport.originX + this.viewport.playW * 0.5;
+    const centerY = this.viewport.originY + this.viewport.playH * 0.5;
+
+    ctx.save();
+    if (zoom < 0.9999) {
+      ctx.translate(centerX, centerY);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-centerX, -centerY);
+    }
+
+    // 3. Macro-continent background silhouettes (conquered faded Blue + upcoming pale Gray)
+    this.drawMacroContinentBackground(ctx, sim);
+
+    // 4. Interlocking continents & province polygons
+    this.drawContinents(ctx, sim);
+
+    // 5. Shockwave rings (under pins & units)
+    this.drawShockwaves(ctx);
+
+    // 6. Drag vector & onboarding cue
+    if (drag.active && drag.selectedSourceIds.length > 0) {
+      this.drawDragOverlay(ctx, sim, drag);
+    } else if (
+      sim.level.id === 1 &&
+      !sim.hasPlayerDispatched &&
+      sim.gameState === 'playing' &&
+      sim.level.onboardingTargetId
+    ) {
+      this.drawOnboardingHint(ctx, sim);
+    }
+
+    // 7. 3-wide marching phalanx units
+    for (const unit of sim.units) {
+      this.drawTroopUnit(ctx, unit);
+    }
+
+    // 8. Clean territory pins + bold black numerals underneath
+    for (const island of sim.islands) {
+      this.drawTerritoryPin(ctx, island, drag, sim.elapsedTime);
+    }
+
+    // 9. Sparks & confetti
+    this.drawParticles(ctx);
+
+    ctx.restore();
+  }
+
+  private spawnClashFx(nx: number, ny: number, factionA: Faction, factionB: Faction): void {
+    this.shockwaves.push({
+      nx,
+      ny,
+      baseRadius: 0.015,
+      life: 0.22,
+      maxLife: 0.22,
+      color: '#FFFFFF',
+    });
+
+    if (this.particles.length > 120) {
+      return;
+    }
+
+    const colors = [PALETTES[factionA].spark, PALETTES[factionB].spark, '#FFFFFF', '#FFFFFF'];
+    for (let i = 0; i < 4; i++) {
+      const angle = (i / 4) * Math.PI * 2 + Math.random() * 0.6;
+      const speed = 0.05 + Math.random() * 0.06;
+      this.particles.push({
+        nx,
+        ny,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.2,
+        maxLife: 0.2,
+        size: 2.2 + Math.random() * 1.4,
+        color: colors[i],
+      });
+    }
+  }
+
+  private spawnCaptureFx(nx: number, ny: number, faction: Faction): void {
+    const color = PALETTES[faction].spark;
+    this.shockwaves.push({
+      nx,
+      ny,
+      baseRadius: 0.036,
+      life: 0.42,
+      maxLife: 0.42,
+      color,
+    });
+
+    const count = 12;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2 + Math.random() * 0.25;
+      const speed = 0.1 + Math.random() * 0.12;
+      this.particles.push({
+        nx,
+        ny,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed,
+        life: 0.38,
+        maxLife: 0.38,
+        size: 2.6 + Math.random() * 2.2,
+        color: i % 3 === 0 ? '#FFFFFF' : color,
+      });
+    }
+  }
+
+  private spawnVictoryConfetti(): void {
+    const colors = ['#60A5FA', '#4ADE80', '#F87171', '#C084FC', '#FACC15', '#FFFFFF'];
+    for (let i = 0; i < 36; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const speed = 0.14 + Math.random() * 0.26;
+      this.particles.push({
+        nx: 0.5 + (Math.random() - 0.5) * 0.25,
+        ny: 0.45 + (Math.random() - 0.5) * 0.18,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 0.06,
+        life: 0.95,
+        maxLife: 0.95,
+        size: 3.5 + Math.random() * 3.5,
+        color: colors[i % colors.length],
+      });
+    }
+  }
+
+  private updateEffects(dt: number): void {
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      this.shockwaves[i].life -= dt;
+      if (this.shockwaves[i].life <= 0) {
+        this.shockwaves.splice(i, 1);
+      }
+    }
+
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life -= dt;
+      if (p.life <= 0) {
+        this.particles.splice(i, 1);
+        continue;
+      }
+      p.nx += p.vx * dt;
+      p.ny += p.vy * dt;
+      p.vx *= 0.93;
+      p.vy *= 0.93;
+    }
+  }
+
+  private tracePolygon(
+    ctx: CanvasRenderingContext2D,
+    poly: readonly Point2D[],
+    offsetX = 0,
+    offsetY = 0,
+  ): void {
+    if (poly.length < 3) {
+      return;
+    }
+    const vp = this.viewport;
+    ctx.beginPath();
+    for (let i = 0; i < poly.length; i++) {
+      const pt = worldToScreen(vp, poly[i][0], poly[i][1]);
+      if (i === 0) {
+        ctx.moveTo(pt.x + offsetX, pt.y + offsetY);
+      } else {
+        ctx.lineTo(pt.x + offsetX, pt.y + offsetY);
+      }
+    }
+    ctx.closePath();
+  }
+
+  private drawMacroContinentBackground(ctx: CanvasRenderingContext2D, sim: Simulation): void {
+    const continent = getRegionContinent(sim.level.regionId);
+    const allPolys = continent.slices.flatMap((s) => [
+      s.macroPolygon,
+      ...(s.extraPolygons ?? []),
+    ]);
+    const srcBounds = getPolygonsBounds(allPolys);
+    const dstBounds = {
+      minX: 0.03,
+      minY: 0.04,
+      maxX: 0.97,
+      maxY: 0.96,
+      width: 0.94,
+      height: 0.92,
+      cx: 0.5,
+      cy: 0.5,
+    };
+
+    ctx.save();
+    for (const slice of continent.slices) {
+      if (slice.levelId === sim.level.id) {
+        continue;
+      }
+
+      const isConquered = slice.levelId < sim.level.id;
+      const fill = isConquered ? 'rgba(96, 165, 250, 0.28)' : 'rgba(156, 163, 175, 0.25)';
+      const stroke = 'rgba(255, 255, 255, 0.78)';
+
+      const polys = [slice.macroPolygon, ...(slice.extraPolygons ?? [])];
+      for (const poly of polys) {
+        const mapped = poly.map((pt) => transformPointBetweenBounds(pt, srcBounds, dstBounds));
+        this.tracePolygon(ctx, mapped);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = stroke;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  private drawContinents(ctx: CanvasRenderingContext2D, sim: Simulation): void {
+    const landmasses = sim.level.landmasses;
+    const vp = this.viewport;
+    const maxWashR = Math.max(vp.playW, vp.playH) * 0.45;
+
+    for (let mIdx = 0; mIdx < landmasses.length; mIdx++) {
+      const landmass = landmasses[mIdx];
+      const members = sim.islands.filter((isl) => isl.landmassIndex === mIdx);
+
+      // 1. Soft outer coastline drop shadow separating active map from macro-slices
+      ctx.save();
+      this.tracePolygon(ctx, landmass, 0, 10);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.08)';
+      ctx.fill();
+      this.tracePolygon(ctx, landmass, 0, 5);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+      ctx.fill();
+      ctx.restore();
+
+      // 2. Clip inside landmass coastline & draw interlocking Voronoi provinces
+      ctx.save();
+      this.tracePolygon(ctx, landmass);
+      ctx.clip();
+
+      for (const island of members) {
+        if (island.polygon.length < 3) {
+          continue;
+        }
+        const pal = PALETTES[island.faction];
+
+        if (island.captureAnim > 0) {
+          const prevPal = PALETTES[island.previousFaction];
+          this.tracePolygon(ctx, island.polygon);
+          ctx.fillStyle = prevPal.fill;
+          ctx.fill();
+
+          const pinPos = worldToScreen(vp, island.nx, island.ny);
+          const progress = 1 - island.captureAnim;
+          const washR = Math.max(1, progress * maxWashR);
+
+          ctx.save();
+          this.tracePolygon(ctx, island.polygon);
+          ctx.clip();
+          ctx.beginPath();
+          ctx.arc(pinPos.x, pinPos.y, washR, 0, Math.PI * 2);
+          ctx.fillStyle = pal.fill;
+          ctx.fill();
+          ctx.restore();
+        } else {
+          this.tracePolygon(ctx, island.polygon);
+          ctx.fillStyle = pal.fill;
+          ctx.fill();
+        }
+
+        // 0.25s capture-ripple pulse radiating across captured polygon
+        if (island.captureRipple > 0) {
+          const rp = 1 - island.captureRipple / 0.25;
+          const pinPos = worldToScreen(vp, island.nx, island.ny);
+          const rippleR = Math.max(6, rp * maxWashR * 0.68);
+          const alpha = (1 - rp) * 0.78;
+
+          ctx.save();
+          this.tracePolygon(ctx, island.polygon);
+          ctx.clip();
+          ctx.beginPath();
+          ctx.arc(pinPos.x, pinPos.y, rippleR, 0, Math.PI * 2);
+          ctx.lineWidth = Math.max(2, 5.5 * (1 - rp * 0.45));
+          ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Internal province white border
+        this.tracePolygon(ctx, island.polygon);
+        ctx.lineWidth = 2.5;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.stroke();
+      }
+
+      ctx.restore();
+
+      // 3. Outer crisp white coastline border
+      ctx.save();
+      this.tracePolygon(ctx, landmass);
+      ctx.lineWidth = 2.8;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawTerritoryPin(
+    ctx: CanvasRenderingContext2D,
+    island: Island,
+    drag: DragState,
+    elapsedTime: number,
+  ): void {
+    const vp = this.viewport;
+    const pos = worldToScreen(vp, island.nx, island.ny);
+    const pal = PALETTES[island.faction];
+
+    const basePinR = Math.max(11, Math.min(16, vp.unitScale * 22));
+    const popScale =
+      1 +
+      Math.sin(island.captureAnim * Math.PI) * 0.14 +
+      Math.sin(island.hitAnim * Math.PI) * 0.05 -
+      Math.sin(island.sendAnim * Math.PI) * 0.07;
+    const pinR = basePinR * popScale;
+
+    const isSelected = drag.active && drag.selectedSourceIds.includes(island.id);
+    const isHoveredTarget = drag.active && drag.hoveredTargetId === island.id;
+
+    ctx.save();
+
+    // 0.5–1.0s Spawn Focus Flash at match start on player's starting territory
+    if (island.faction === 'player' && elapsedTime < 1.0) {
+      const p = elapsedTime / 1.0;
+      const alpha = (1 - p) * 0.92;
+      const ringR = pinR * (2.6 - p * 1.25);
+
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, ringR, 0, Math.PI * 2);
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = `rgba(15, 23, 42, ${alpha.toFixed(3)})`;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, ringR + 4, 0, Math.PI * 2);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+      ctx.stroke();
+    }
+
+    // Selection or Target Halo
+    if (isSelected) {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pinR * 1.48, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#1D4ED8';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pinR * 1.68, 0, Math.PI * 2);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.stroke();
+    } else if (isHoveredTarget) {
+      const haloR = pinR * (1.58 + Math.sin(this.animTime * 9) * 0.08);
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, haloR + 3, 0, Math.PI * 2);
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, haloR, 0, Math.PI * 2);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#1D4ED8';
+      ctx.stroke();
+    }
+
+    // Peripheral Tactical Node Rings (Harbor dashed fast-lane, Fortress double-border, Citadel golden halo)
+    if (island.type === 'citadel') {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pinR * 1.62, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.26)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pinR + 4.2, 0, Math.PI * 2);
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = '#FACC15';
+      ctx.stroke();
+    } else if (island.type === 'harbor') {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pinR + 4.5, 0, Math.PI * 2);
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = 'rgba(15, 23, 42, 0.22)';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pinR + 4.5, 0, Math.PI * 2);
+      ctx.setLineDash([4.5, 3.5]);
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = island.faction === 'neutral' ? '#0284C7' : '#FFFFFF';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    } else if (island.type === 'fortress') {
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pinR + 4.4, 0, Math.PI * 2);
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, pinR + 2.5, 0, Math.PI * 2);
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = '#334155';
+      ctx.stroke();
+    }
+
+    // Subtle pin shadow
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y + 2, pinR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+    ctx.fill();
+
+    // Solid pin body (skinned for Player, clean circle for rivals/neutral)
+    const skin: PinSkinId = island.faction === 'player' ? this.selectedSkin : 'classic';
+    this.tracePinSkin(ctx, pos.x, pos.y, pinR, skin);
+    ctx.fillStyle = pal.pin;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = pal.pinBorder;
+    ctx.stroke();
+
+    // Subtle regen arc for active non-neutral territories
+    if (island.faction !== 'neutral' && island.troops < island.maxTroops && island.regenProgress > 0.03) {
+      ctx.beginPath();
+      ctx.arc(
+        pos.x,
+        pos.y,
+        pinR + 3,
+        -Math.PI / 2,
+        -Math.PI / 2 + Math.PI * 2 * island.regenProgress,
+      );
+      ctx.lineWidth = 2;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.stroke();
+    }
+
+    // Crisp special type icon pip (Fortress shield / Harbor anchor / Boss crown)
+    if (island.type === 'citadel') {
+      this.drawCrownPip(ctx, pos.x, pos.y - pinR - 5, Math.max(0.75, pinR / 14));
+    } else if (island.type === 'fortress') {
+      this.drawShieldPip(ctx, pos.x, pos.y, pinR * 0.48, island.faction === 'neutral' ? '#475569' : '#FFFFFF');
+    } else if (island.type === 'harbor') {
+      this.drawAnchorPip(ctx, pos.x, pos.y, pinR * 0.46, island.faction === 'neutral' ? '#0284C7' : '#FFFFFF');
+    }
+
+    // Bold high-contrast black number directly underneath pin
+    const fontSize = Math.max(13, Math.round(basePinR * 1.12));
+    const numY = pos.y + pinR + fontSize * 0.72;
+    ctx.font = `900 ${fontSize}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.82)';
+    ctx.strokeText(String(island.troops), pos.x, numY);
+    ctx.fillStyle = '#0F172A';
+    ctx.fillText(String(island.troops), pos.x, numY);
+
+    ctx.restore();
+  }
+
+  private tracePinSkin(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    r: number,
+    skin: PinSkinId,
+  ): void {
+    ctx.beginPath();
+    if (skin === 'classic') {
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      return;
+    }
+
+    if (skin === 'shield') {
+      const w = r * 0.94;
+      const h = r * 1.05;
+      ctx.moveTo(cx - w, cy - h * 0.75);
+      ctx.quadraticCurveTo(cx, cy - h * 1.05, cx + w, cy - h * 0.75);
+      ctx.lineTo(cx + w * 0.9, cy + h * 0.15);
+      ctx.quadraticCurveTo(cx, cy + h * 1.05, cx, cy + h * 1.05);
+      ctx.quadraticCurveTo(cx, cy + h * 1.05, cx - w * 0.9, cy + h * 0.15);
+      ctx.closePath();
+      return;
+    }
+
+    if (skin === 'hex') {
+      const hr = r * 1.08;
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2 - Math.PI / 6;
+        const px = cx + Math.cos(a) * hr;
+        const py = cy + Math.sin(a) * hr;
+        if (i === 0) {
+          ctx.moveTo(px, py);
+        } else {
+          ctx.lineTo(px, py);
+        }
+      }
+      ctx.closePath();
+      return;
+    }
+
+    // 'star'
+    const outer = r * 1.18;
+    const inner = r * 0.64;
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2 - Math.PI / 2;
+      const rad = i % 2 === 0 ? outer : inner;
+      const px = cx + Math.cos(a) * rad;
+      const py = cy + Math.sin(a) * rad;
+      if (i === 0) {
+        ctx.moveTo(px, py);
+      } else {
+        ctx.lineTo(px, py);
+      }
+    }
+    ctx.closePath();
+  }
+
+  private drawShieldPip(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    s: number,
+    color: string,
+  ): void {
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(cx - s * 0.85, cy - s * 0.75);
+    ctx.lineTo(cx + s * 0.85, cy - s * 0.75);
+    ctx.lineTo(cx + s * 0.85, cy + s * 0.1);
+    ctx.lineTo(cx, cy + s * 1.0);
+    ctx.lineTo(cx - s * 0.85, cy + s * 0.1);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private drawAnchorPip(
+    ctx: CanvasRenderingContext2D,
+    cx: number,
+    cy: number,
+    s: number,
+    color: string,
+  ): void {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(1.5, s * 0.28);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - s * 0.85);
+    ctx.lineTo(cx, cy + s * 0.8);
+    ctx.moveTo(cx - s * 0.55, cy - s * 0.3);
+    ctx.lineTo(cx + s * 0.55, cy - s * 0.3);
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy + s * 0.1, s * 0.75, 0.25 * Math.PI, 0.75 * Math.PI);
+    ctx.stroke();
+  }
+
+  private drawCrownPip(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: number): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(s, s);
+    ctx.fillStyle = '#FACC15';
+    ctx.strokeStyle = '#854D0E';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(-7, 3);
+    ctx.lineTo(-8, -4);
+    ctx.lineTo(-3, 0);
+    ctx.lineTo(0, -6);
+    ctx.lineTo(3, 0);
+    ctx.lineTo(8, -4);
+    ctx.lineTo(7, 3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawTroopUnit(ctx: CanvasRenderingContext2D, unit: TroopUnit): void {
+    const vp = this.viewport;
+    const pos = worldToScreen(vp, unit.nx, unit.ny);
+    const pal = PALETTES[unit.faction];
+    const r = Math.max(3.8, vp.unitScale * 6.4);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = pal.unitFill;
+    ctx.fill();
+
+    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = unit.isFast ? '#FEF08A' : '#FFFFFF';
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(pos.x, pos.y, r + 0.8, 0, Math.PI * 2);
+    ctx.lineWidth = 0.75;
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawDragOverlay(ctx: CanvasRenderingContext2D, sim: Simulation, drag: DragState): void {
+    const vp = this.viewport;
+    let endX = drag.cursorX;
+    let endY = drag.cursorY;
+    let hasValidTarget = false;
+
+    if (drag.hoveredTargetId) {
+      const target = sim.getIsland(drag.hoveredTargetId);
+      if (target) {
+        const targetPos = worldToScreen(vp, target.nx, target.ny);
+        endX = targetPos.x;
+        endY = targetPos.y;
+        hasValidTarget = true;
+      }
+    }
+
+    ctx.save();
+    for (const sourceId of drag.selectedSourceIds) {
+      if (sourceId === drag.hoveredTargetId) {
+        continue;
+      }
+      const source = sim.getIsland(sourceId);
+      if (!source) {
+        continue;
+      }
+      const start = worldToScreen(vp, source.nx, source.ny);
+      const dx = endX - start.x;
+      const dy = endY - start.y;
+      const len = Math.hypot(dx, dy);
+      if (len < 10) {
+        continue;
+      }
+
+      const angle = Math.atan2(dy, dx);
+
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.lineTo(endX, endY);
+      ctx.lineWidth = 10;
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = hasValidTarget ? 'rgba(29, 78, 216, 0.52)' : 'rgba(59, 130, 246, 0.36)';
+      ctx.stroke();
+
+      const headLen = 13;
+      const tipX = hasValidTarget ? endX - Math.cos(angle) * 18 : endX;
+      const tipY = hasValidTarget ? endY - Math.sin(angle) * 18 : endY;
+
+      ctx.beginPath();
+      ctx.moveTo(tipX, tipY);
+      ctx.lineTo(
+        tipX - headLen * Math.cos(angle - Math.PI / 6),
+        tipY - headLen * Math.sin(angle - Math.PI / 6),
+      );
+      ctx.lineTo(
+        tipX - headLen * Math.cos(angle + Math.PI / 6),
+        tipY - headLen * Math.sin(angle + Math.PI / 6),
+      );
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(29, 78, 216, 0.85)';
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  private drawOnboardingHint(ctx: CanvasRenderingContext2D, sim: Simulation): void {
+    const startIsland = sim.islands.find((isl) => isl.faction === 'player');
+    const targetId = sim.level.onboardingTargetId;
+    const targetIsland = targetId ? sim.getIsland(targetId) : undefined;
+    if (!startIsland || !targetIsland) {
+      return;
+    }
+
+    const vp = this.viewport;
+    const p1 = worldToScreen(vp, startIsland.nx, startIsland.ny);
+    const p2 = worldToScreen(vp, targetIsland.nx, targetIsland.ny);
+
+    const cycle = (this.animTime * 0.62) % 1;
+    const ease = cycle < 0.8 ? cycle / 0.8 : 1;
+    const smoothT = ease * ease * (3 - 2 * ease);
+    const alpha = cycle < 0.8 ? Math.sin(ease * Math.PI) : 0;
+
+    const curX = p1.x + (p2.x - p1.x) * smoothT;
+    const curY = p1.y + (p2.y - p1.y) * smoothT;
+
+    ctx.save();
+    // Pulsing target halo around the 4-troop Neutral pin
+    const pulseR = 17 + Math.sin(this.animTime * 5) * 2.5;
+    ctx.beginPath();
+    ctx.arc(p2.x, p2.y, pulseR, 0, Math.PI * 2);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(29, 78, 216, 0.45)';
+    ctx.stroke();
+
+    // Soft dashed path
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.setLineDash([6, 8]);
+    ctx.lineDashOffset = -this.animTime * 20;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(29, 78, 216, 0.42)';
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Animated floating pointer/arrow ghost
+    ctx.globalAlpha = Math.max(0.25, alpha);
+    ctx.translate(curX, curY);
+
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(0, 20);
+    ctx.lineTo(5, 15.5);
+    ctx.lineTo(9.5, 23);
+    ctx.lineTo(12.5, 21.5);
+    ctx.lineTo(8, 14);
+    ctx.lineTo(14.5, 13.5);
+    ctx.closePath();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#1D4ED8';
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawShockwaves(ctx: CanvasRenderingContext2D): void {
+    const vp = this.viewport;
+    ctx.save();
+    for (const ring of this.shockwaves) {
+      const progress = 1 - ring.life / ring.maxLife;
+      const pos = worldToScreen(vp, ring.nx, ring.ny);
+      const r = ring.baseRadius * vp.playW * (1 + progress * 1.4);
+      ctx.globalAlpha = (1 - progress) * 0.78;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+      ctx.lineWidth = 3 * (1 - progress * 0.5);
+      ctx.strokeStyle = ring.color;
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawParticles(ctx: CanvasRenderingContext2D): void {
+    const vp = this.viewport;
+    ctx.save();
+    for (const p of this.particles) {
+      const pos = worldToScreen(vp, p.nx, p.ny);
+      const alpha = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y, p.size * (0.5 + 0.5 * alpha), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
