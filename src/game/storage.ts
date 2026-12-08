@@ -95,7 +95,15 @@ export function saveProgress(progress: SavedProgress): void {
 }
 
 export function getUpgradeCost(level: number): number {
-  return 50 * Math.pow(2, Math.max(0, Math.floor(level) - 1));
+  return 100 * Math.pow(2, Math.max(0, Math.floor(level) - 1));
+}
+
+export function getPlayerStartUnits(startUnitsLvl: number): number {
+  const lvl = Math.max(1, Math.floor(startUnitsLvl));
+  if (lvl <= 4) {
+    return 10 + (lvl - 1) * 2;
+  }
+  return 16 + (lvl - 4);
 }
 
 export function getRegionalAiRegenRate(regionId: 1 | 2 | 3): number {
@@ -103,9 +111,9 @@ export function getRegionalAiRegenRate(regionId: 1 | 2 | 3): number {
     return 1.0;
   }
   if (regionId === 2) {
-    return 1.12;
+    return 1.15;
   }
-  return 1.25;
+  return 1.3;
 }
 
 export function getPlayerProduceSpeed(produceSpeedLvl: number): number {
@@ -116,7 +124,14 @@ export function getPlayerProduceSpeed(produceSpeedLvl: number): number {
   if (lvl <= 3) {
     return Number((1.0 + (lvl - 1) * 0.15).toFixed(2));
   }
-  return Number((1.3 + (lvl - 3) * 0.1).toFixed(2));
+  if (lvl <= 5) {
+    return Number((1.3 + (lvl - 3) * 0.1).toFixed(2));
+  }
+  return Number((1.5 + (lvl - 5) * 0.08).toFixed(2));
+}
+
+export function getCoinBonusMultiplier(coinBonusLvl: number): number {
+  return Number((1 + Math.max(0, Math.floor(coinBonusLvl) - 1) * 0.2).toFixed(2));
 }
 
 export function getWinStreakMultiplier(winStreak: number): number {
@@ -134,16 +149,15 @@ export function getVictoryCoins(
   coinBonusLvl: number,
   winStreak = 1,
 ): number {
-  const base = 200 + Math.max(0, levelId - 1) * 80;
-  const upgradeMult = 1 + Math.max(0, coinBonusLvl - 1) * 0.25;
+  const base = 160 + Math.max(0, levelId - 1) * 55;
+  const upgradeMult = getCoinBonusMultiplier(coinBonusLvl);
   const streakMult = getWinStreakMultiplier(winStreak);
   return Math.round(base * upgradeMult * streakMult);
 }
 
 export function getDefeatCoins(levelId: number, coinBonusLvl: number): number {
-  const base = 80 + Math.min(40, Math.max(0, levelId - 1) * 5);
-  const mult = 1 + Math.max(0, coinBonusLvl - 1) * 0.25;
-  return Math.round(base * mult);
+  const base = 70 + Math.min(40, Math.max(0, levelId - 1) * 5);
+  return Math.round(base * getCoinBonusMultiplier(coinBonusLvl));
 }
 
 export function getNextLockedSkin(unlocked: readonly PinSkinId[]): PinSkinId | null {

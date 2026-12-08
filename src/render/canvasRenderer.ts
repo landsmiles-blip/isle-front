@@ -1,4 +1,9 @@
-import { getPolygonsBounds, transformPointBetweenBounds } from '../game/geometry';
+import {
+  buildOrganicContinentSlices,
+  getPolygonsBounds,
+  transformPointBetweenBounds,
+  type OrganicRegionSlice,
+} from '../game/geometry';
 import { getRegionContinent } from '../game/levels';
 import type { Simulation } from '../game/simulation';
 import {
@@ -7,6 +12,7 @@ import {
   type DragState,
   type Faction,
   type Island,
+  type LevelConfig,
   type PinSkinId,
   type Point2D,
   type SimEvent,
@@ -29,28 +35,28 @@ const PALETTES: Record<Faction, FactionPalette> = {
     fill: '#60A5FA',
     pin: '#1D4ED8',
     pinBorder: '#FFFFFF',
-    unitFill: '#1D4ED8',
+    unitFill: '#2563EB',
     spark: '#93C5FD',
   },
   red: {
     fill: '#F87171',
     pin: '#B91C1C',
     pinBorder: '#FFFFFF',
-    unitFill: '#B91C1C',
+    unitFill: '#DC2626',
     spark: '#FCA5A5',
   },
   green: {
     fill: '#4ADE80',
     pin: '#15803D',
     pinBorder: '#FFFFFF',
-    unitFill: '#15803D',
+    unitFill: '#16A34A',
     spark: '#86EFAC',
   },
   purple: {
     fill: '#C084FC',
     pin: '#7E22CE',
     pinBorder: '#FFFFFF',
-    unitFill: '#7E22CE',
+    unitFill: '#9333EA',
     spark: '#E9D5FF',
   },
   neutral: {
@@ -95,6 +101,7 @@ export class CanvasRenderer {
 
   private particles: BurstParticle[] = [];
   private shockwaves: ShockwaveRing[] = [];
+  private readonly organicContinentCache = new Map<number, OrganicRegionSlice[]>();
   private animTime = 0;
   private introTimer = 0.3;
 
@@ -342,35 +349,161 @@ export class CanvasRenderer {
     ctx.closePath();
   }
 
-  private drawMacroContinentBackground(ctx: CanvasRenderingContext2D, sim: Simulation): void {
-    const continent = getRegionContinent(sim.level.regionId);
-    const allPolys = continent.slices.flatMap((s) => [
-      s.macroPolygon,
-      ...(s.extraPolygons ?? []),
-    ]);
+  private getOrganicRegionSlices(regionId: 1 | 2 | 3): OrganicRegionSlice[] {
+    const cached = this.organicContinentCache.get(regionId);
+    if (cached) {
+      return cached;
+    }
+    const continent = getRegionContinent(regionId);
+    const built = buildOrganicContinentSlices(continent.slices, continent.regionSeed);
+    this.organicContinentCache.set(regionId, built);
+    return built;
+  }
+
+  public renderContinentHub(upcomingLevel: LevelConfig, dt: number): void {
+    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    this.animTime += safeDt;
+    this.resize();
+
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    const viewW = this.viewport.viewW;
+    const viewH = this.viewport.viewH;
+    ctx.fillStyle = SEA_BG;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    // Safe open canvas band between floating top bar and bottom upgrade dock
+    const topPad = Math.max(70, viewH * 0.1);
+    const bottomPad = viewH < 640 ? 172 : Math.max(216, viewH * 0.27);
+    const sidePad = Math.max(20, viewW * 0.05);
+    const availW = Math.max(120, viewW - sidePad * 2);
+    const availH = Math.max(120, viewH - topPad - bottomPad);
+    const targetAspect = Math.max(0.82, Math.min(1.28, availW / availH));
+
+    let playW = availW;
+    let playH = playW / targetAspect;
+    if (playH > availH) {
+      playH = availH;
+      playW = playH * targetAspect;
+    }
+
+    const hubVp: ViewportTransform = {
+      viewW,
+      viewH,
+      originX: sidePad + (availW - playW) * 0.5,
+      originY: topPad + (availH - playH) * 0.5,
+      playW,
+      playH,
+      unitScale: Math.min(playW, playH) / 1000,
+    };
+
+    const slices = this.getOrganicRegionSlices(upcomingLevel.regionId);
+    const allPolys = slices.flatMap((s) => [s.macroPolygon, ...s.extraPolygons]);
     const srcBounds = getPolygonsBounds(allPolys);
     const dstBounds = {
-      minX: 0.03,
+      minX: 0.04,
       minY: 0.04,
-      maxX: 0.97,
+      maxX: 0.96,
       maxY: 0.96,
-      width: 0.94,
+      width: 0.92,
       height: 0.92,
       cx: 0.5,
       cy: 0.5,
     };
 
+    const traceHubPoly = (poly: readonly Point2D[], ox = 0, oy = 0): void => {
+      if (poly.length < 3) return;
+      ctx.beginPath();
+      for (let i = 0; i < poly.length; i++) {
+        const mapped = transformPointBetweenBounds(poly[i], srcBounds, dstBounds);
+        const pt = worldToScreen(hubVp, mapped[0], mapped[1]);
+        if (i === 0) ctx.moveTo(pt.x + ox, pt.y + oy);
+        else ctx.lineTo(pt.x + ox, pt.y + oy);
+      }
+      ctx.closePath();
+    };
+
+    // 1. Soft continental sea shadow
     ctx.save();
-    for (const slice of continent.slices) {
+    for (const slice of slices) {
+      for (const poly of [slice.macroPolygon, ...slice.extraPolygons]) {
+        traceHubPoly(poly, 0, 7);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.11)';
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // 2. Render conquered (Blue), active next (highlighted Blue), and upcoming (Gray) organic slices
+    let activeCenter: { x: number; y: number } | null = null;
+    for (const slice of slices) {
+      const isConquered = slice.levelId < upcomingLevel.id;
+      const isActive = slice.levelId === upcomingLevel.id;
+      const fill = isConquered ? '#60A5FA' : isActive ? '#93C5FD' : '#B8C4CE';
+      const stroke = isActive ? '#1D4ED8' : '#FFFFFF';
+      const lineWidth = isActive ? 3 : 2.4;
+
+      for (const poly of [slice.macroPolygon, ...slice.extraPolygons]) {
+        traceHubPoly(poly);
+        ctx.fillStyle = fill;
+        ctx.fill();
+        ctx.lineWidth = lineWidth;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = stroke;
+        ctx.stroke();
+      }
+
+      if (isActive) {
+        const b = getPolygonsBounds([slice.macroPolygon]);
+        const mapped = transformPointBetweenBounds([b.cx, b.cy], srcBounds, dstBounds);
+        activeCenter = worldToScreen(hubVp, mapped[0], mapped[1]);
+      }
+    }
+
+    // 3. Pulsing pin marker on the upcoming stage slice
+    if (activeCenter) {
+      const pulse = 1 + Math.sin(this.animTime * 4.5) * 0.16;
+      const pinR = Math.max(11, Math.min(16, hubVp.unitScale * 26));
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(activeCenter.x, activeCenter.y, pinR * 1.65 * pulse, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(29, 78, 216, 0.22)';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(activeCenter.x, activeCenter.y, pinR, 0, Math.PI * 2);
+      ctx.fillStyle = '#1D4ED8';
+      ctx.fill();
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private drawMacroContinentBackground(ctx: CanvasRenderingContext2D, sim: Simulation): void {
+    const slices = this.getOrganicRegionSlices(sim.level.regionId);
+    const activeSlice = slices.find((s) => s.levelId === sim.level.id);
+    if (!activeSlice) {
+      return;
+    }
+
+    const srcBounds = getPolygonsBounds([activeSlice.macroPolygon, ...activeSlice.extraPolygons]);
+    const dstBounds = getPolygonsBounds(sim.level.landmasses);
+
+    ctx.save();
+    for (const slice of slices) {
       if (slice.levelId === sim.level.id) {
         continue;
       }
 
       const isConquered = slice.levelId < sim.level.id;
-      const fill = isConquered ? 'rgba(96, 165, 250, 0.28)' : 'rgba(156, 163, 175, 0.25)';
-      const stroke = 'rgba(255, 255, 255, 0.78)';
+      const fill = isConquered ? 'rgba(96, 165, 250, 0.30)' : 'rgba(156, 163, 175, 0.24)';
+      const stroke = 'rgba(255, 255, 255, 0.72)';
 
-      const polys = [slice.macroPolygon, ...(slice.extraPolygons ?? [])];
+      const polys = [slice.macroPolygon, ...slice.extraPolygons];
       for (const poly of polys) {
         const mapped = poly.map((pt) => transformPointBetweenBounds(pt, srcBounds, dstBounds));
         this.tracePolygon(ctx, mapped);
@@ -767,23 +900,32 @@ export class CanvasRenderer {
     const vp = this.viewport;
     const pos = worldToScreen(vp, unit.nx, unit.ny);
     const pal = PALETTES[unit.faction];
-    const r = Math.max(3.8, vp.unitScale * 6.4);
+    const r = Math.max(5.2, vp.unitScale * 8.4);
+    const bob = Math.sin(this.animTime * 9.5 + unit.bobPhase) * 1.15;
+    const drawY = pos.y + bob;
 
     ctx.save();
+    // Soft grounded pawn shadow
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+    ctx.ellipse(pos.x, pos.y + r * 0.55 + 1.5, r * 0.86, r * 0.48, 0, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.18)';
+    ctx.fill();
+
+    // Warm rounded pawn body
+    ctx.beginPath();
+    ctx.arc(pos.x, drawY, r, 0, Math.PI * 2);
     ctx.fillStyle = pal.unitFill;
     ctx.fill();
 
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.8;
     ctx.strokeStyle = unit.isFast ? '#FEF08A' : '#FFFFFF';
     ctx.stroke();
 
+    // Subtle top-left gloss highlight for tactile board-game feel
     ctx.beginPath();
-    ctx.arc(pos.x, pos.y, r + 0.8, 0, Math.PI * 2);
-    ctx.lineWidth = 0.75;
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
-    ctx.stroke();
+    ctx.arc(pos.x - r * 0.28, drawY - r * 0.28, r * 0.34, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.44)';
+    ctx.fill();
     ctx.restore();
   }
 

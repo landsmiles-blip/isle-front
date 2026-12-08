@@ -1,6 +1,10 @@
 import { AiController } from './ai';
-import { computeLevelVoronoi } from './geometry';
-import { getPlayerProduceSpeed, getRegionalAiRegenRate } from './storage';
+import { computeOrganicLevelVoronoi } from './geometry';
+import {
+  getPlayerProduceSpeed,
+  getPlayerStartUnits,
+  getRegionalAiRegenRate,
+} from './storage';
 import {
   ENEMY_FACTIONS,
   type Faction,
@@ -16,13 +20,13 @@ import {
 
 const FIXED_DT = 1 / 60;
 const MAX_FRAME_DT = 0.05;
-const UNIT_SPEED = 0.11;
+export const UNIT_SPEED = 0.12;
 const HARBOR_SPEED_MULT = 1.3;
 const FORTRESS_TOUGHNESS = 1.35;
 const CITADEL_REGEN_MULT = 1.25;
 const ROW_SPAWN_INTERVAL = 0.18;
-const PHALANX_SPACING = 0.014;
-const COLLISION_RADIUS = 0.024;
+const PHALANX_SPACING = 0.015;
+const COLLISION_RADIUS = 0.025;
 
 const DEFAULT_UPGRADES: UpgradeState = {
   startUnitsLvl: 1,
@@ -62,12 +66,12 @@ export class Simulation {
     this.level = level;
     this.upgrades = { ...upgrades };
 
-    const voronoiMap = computeLevelVoronoi(level);
-    const startBonus = Math.max(0, this.upgrades.startUnitsLvl - 1) * 2;
+    const voronoiMap = computeOrganicLevelVoronoi(level);
+    const playerStartUnits = getPlayerStartUnits(this.upgrades.startUnitsLvl);
 
     this.islands = level.islands.map((cfg) => ({
       ...cfg,
-      troops: cfg.faction === 'player' ? cfg.initialTroops + startBonus : cfg.initialTroops,
+      troops: cfg.faction === 'player' ? playerStartUnits : cfg.initialTroops,
       previousFaction: cfg.faction,
       polygon: voronoiMap.get(cfg.id) ?? [],
       regenProgress: 0,
@@ -258,13 +262,21 @@ export class Simulation {
       activeSourceIds.add(stream.sourceId);
     }
 
-    this.ai.update(dt, this.elapsedTime, this.islands, activeSourceIds, (srcIds, tgtId, fac) => {
-      const ok = this.dispatchTroops(srcIds, tgtId, fac);
-      if (ok) {
-        this.aiMoveCount += 1;
-      }
-      return ok;
-    });
+    const earlyGameWindow = this.level.regionId === 1 ? 35 : 22;
+    this.ai.update(
+      dt,
+      this.elapsedTime,
+      earlyGameWindow,
+      this.islands,
+      activeSourceIds,
+      (srcIds, tgtId, fac) => {
+        const ok = this.dispatchTroops(srcIds, tgtId, fac);
+        if (ok) {
+          this.aiMoveCount += 1;
+        }
+        return ok;
+      },
+    );
 
     this.evaluateOutcome();
   }
@@ -364,8 +376,14 @@ export class Simulation {
           : [0];
 
     for (const lateralOffset of offsets) {
+      const uid = this.nextUnitId++;
+      const h1 = Math.sin(uid * 12.9898 + 78.233) * 43758.5453;
+      const h2 = Math.sin(uid * 93.989 + 19.173) * 43758.5453;
+      const jitterX = ((h1 - Math.floor(h1)) - 0.5) * 0.008;
+      const jitterY = ((h2 - Math.floor(h2)) - 0.5) * 0.008;
+
       this.units.push({
-        id: this.nextUnitId++,
+        id: uid,
         faction: stream.faction,
         sourceId: stream.sourceId,
         targetId: stream.targetId,
@@ -380,6 +398,9 @@ export class Simulation {
         ny: stream.sourceNy,
         angle,
         lateralOffset,
+        jitterX,
+        jitterY,
+        bobPhase: uid * 1.37,
       });
     }
   }
@@ -406,8 +427,8 @@ export class Simulation {
 
       const prevNx = unit.nx;
       const prevNy = unit.ny;
-      unit.nx = unit.startNx + dx * t + perpX * unit.lateralOffset * spread;
-      unit.ny = unit.startNy + dy * t + perpY * unit.lateralOffset * spread;
+      unit.nx = unit.startNx + dx * t + (perpX * unit.lateralOffset + unit.jitterX) * spread;
+      unit.ny = unit.startNy + dy * t + (perpY * unit.lateralOffset + unit.jitterY) * spread;
 
       const stepDx = unit.nx - prevNx;
       const stepDy = unit.ny - prevNy;

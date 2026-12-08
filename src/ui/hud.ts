@@ -1,7 +1,8 @@
-import { getRegionContinent } from '../game/levels';
 import {
+  getCoinBonusMultiplier,
   getNextLockedSkin,
   getPlayerProduceSpeed,
+  getPlayerStartUnits,
   getUpgradeCost,
   getWinStreakMultiplier,
   type SavedProgress,
@@ -62,38 +63,15 @@ function renderSkinSvg(skin: PinSkinId, size = 22): string {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><polygon points="12,2 14.9,8.4 21.8,9.2 16.6,13.9 18,20.8 12,17.3 6,20.8 7.4,13.9 2.2,9.2 9.1,8.4" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.5"/></svg>`;
 }
 
-function renderContinentSilhouetteSvg(upcomingLevel: LevelConfig): string {
-  const continent = getRegionContinent(upcomingLevel.regionId);
-  const slicesHtml = continent.slices
-    .map((slice) => {
-      const isConquered = slice.levelId < upcomingLevel.id;
-      const isActive = slice.levelId === upcomingLevel.id;
-      const fill = isConquered ? '#60A5FA' : isActive ? '#93C5FD' : '#CBD5E1';
-      const stroke = isActive ? '#1D4ED8' : '#FFFFFF';
-      const strokeW = isActive ? '2.4' : '2';
-      const polys = [slice.macroPolygon, ...(slice.extraPolygons ?? [])];
-      return polys
-        .map((poly) => {
-          const pts = poly
-            .map(([x, y]) => `${(x * 100).toFixed(1)},${(y * 100).toFixed(1)}`)
-            .join(' ');
-          return `<polygon points="${pts}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeW}" stroke-linejoin="round"/>`;
-        })
-        .join('');
-    })
-    .join('');
-
-  return `<svg width="112" height="94" viewBox="0 0 100 100">${slicesHtml}</svg>`;
-}
-
 /**
- * Ultra-minimal gameplay HUD + 4-Beat Retention Meta-Loop overlays.
+ * Ultra-minimal gameplay HUD + 4-Beat Retention Meta-Loop + Full-Screen Continent Hub.
  */
 export class HudController {
   private readonly root: HTMLElement;
   private readonly totalLevels: number;
   private readonly options: HudOptions;
 
+  private readonly topBarEl: HTMLElement;
   private readonly barEl: HTMLElement;
   private readonly muteBtnEl: HTMLButtonElement;
   private readonly overlayHostEl: HTMLElement;
@@ -113,7 +91,7 @@ export class HudController {
     this.options = options;
 
     this.root.innerHTML = `
-      <div class="hud-top-bar">
+      <div class="hud-top-bar" id="hud-top-bar">
         <button type="button" class="hud-icon-btn" id="btn-hub" aria-label="Region Hub">&lt;</button>
         <div class="hud-balance-bar" id="hud-balance-bar" aria-label="Territory Balance"></div>
         <div class="hud-actions">
@@ -126,6 +104,7 @@ export class HudController {
       <div class="overlay-host is-hidden" id="overlay-host"></div>
     `;
 
+    this.topBarEl = this.queryRequired('#hud-top-bar');
     this.barEl = this.queryRequired('#hud-balance-bar');
     this.muteBtnEl = this.queryRequired('#btn-mute') as HTMLButtonElement;
     this.overlayHostEl = this.queryRequired('#overlay-host');
@@ -188,6 +167,8 @@ export class HudController {
     this.latestProgress = progress;
     this.lastOutcomeCoins = coinsEarned;
     this.overlayMode = outcome;
+    this.topBarEl.classList.remove('is-hidden');
+    this.overlayHostEl.classList.remove('is-hub-fullscreen');
 
     const isVictory = outcome === 'victory';
     const emblemSvg = isVictory
@@ -305,14 +286,17 @@ export class HudController {
   public showHub(upcomingLevel: LevelConfig, progress: SavedProgress): void {
     this.latestProgress = progress;
     this.overlayMode = 'hub';
+    this.topBarEl.classList.add('is-hidden');
+    this.overlayHostEl.classList.add('is-hub-fullscreen');
 
     const startCost = getUpgradeCost(progress.startUnitsLvl);
     const speedCost = getUpgradeCost(progress.produceSpeedLvl);
     const coinCost = getUpgradeCost(progress.coinBonusLvl);
 
-    const startTroops = 10 + (progress.startUnitsLvl - 1) * 2;
+    const startTroops = getPlayerStartUnits(progress.startUnitsLvl);
+    const startDelta = progress.startUnitsLvl < 4 ? '+2' : '+1';
     const speedRate = getPlayerProduceSpeed(progress.produceSpeedLvl).toFixed(2);
-    const coinMultPct = 100 + (progress.coinBonusLvl - 1) * 25;
+    const coinMultPct = Math.round(getCoinBonusMultiplier(progress.coinBonusLvl) * 100);
 
     const skinButtonsHtml = PIN_SKIN_ORDER.map((skin) => {
       const unlocked = progress.unlockedSkins.includes(skin);
@@ -321,35 +305,35 @@ export class HudController {
     }).join('');
 
     this.overlayHostEl.innerHTML = `
-      <div class="meta-card is-hub">
-        <div class="hub-header">
-          <div class="hub-coins-pill" id="hub-coins-pill">
-            <span class="coin-dot">$</span>
-            <span id="hub-coins-val">${progress.coins}</span>
-          </div>
-          <div class="hub-skin-row">${skinButtonsHtml}</div>
+      <div class="hub-fs-top">
+        <div class="hub-coins-pill" id="hub-coins-pill">
+          <span class="coin-dot">$</span>
+          <span id="hub-coins-val">${progress.coins}</span>
         </div>
-        <div class="hub-region-stage">${upcomingLevel.regionName} · Stage ${upcomingLevel.id}/${this.totalLevels}</div>
-        <div class="hub-silhouette-box">${renderContinentSilhouetteSvg(upcomingLevel)}</div>
+        <div class="hub-fs-stage-pill">${upcomingLevel.regionName} · Stage ${upcomingLevel.id}/${this.totalLevels}</div>
+        <div class="hub-skin-row">${skinButtonsHtml}</div>
+      </div>
+
+      <div class="hub-fs-bottom">
         <button type="button" class="hub-tap-play-btn" id="btn-tap-play">TAP TO PLAY</button>
         <div class="hub-upgrades-grid">
-          <button type="button" class="upg-card" id="btn-upg-start" ${progress.coins < startCost ? 'disabled' : ''}>
+          <button type="button" class="upg-card is-blue" id="btn-upg-start" ${progress.coins < startCost ? 'disabled' : ''}>
             <span class="upg-title">START UNITS</span>
-            <span class="upg-stat">${startTroops} (+2)</span>
+            <span class="upg-stat">${startTroops} (${startDelta})</span>
             <span class="upg-lvl">Lv ${progress.startUnitsLvl}</span>
-            <span class="upg-cost">${startCost}</span>
+            <span class="upg-cost">$ ${startCost}</span>
           </button>
-          <button type="button" class="upg-card" id="btn-upg-speed" ${progress.coins < speedCost ? 'disabled' : ''}>
+          <button type="button" class="upg-card is-green" id="btn-upg-speed" ${progress.coins < speedCost ? 'disabled' : ''}>
             <span class="upg-title">PRODUCE SPEED</span>
             <span class="upg-stat">${speedRate}/s</span>
             <span class="upg-lvl">Lv ${progress.produceSpeedLvl}</span>
-            <span class="upg-cost">${speedCost}</span>
+            <span class="upg-cost">$ ${speedCost}</span>
           </button>
-          <button type="button" class="upg-card" id="btn-upg-coins" ${progress.coins < coinCost ? 'disabled' : ''}>
+          <button type="button" class="upg-card is-amber" id="btn-upg-coins" ${progress.coins < coinCost ? 'disabled' : ''}>
             <span class="upg-title">COIN BONUS</span>
             <span class="upg-stat">${coinMultPct}%</span>
             <span class="upg-lvl">Lv ${progress.coinBonusLvl}</span>
-            <span class="upg-cost">${coinCost}</span>
+            <span class="upg-cost">$ ${coinCost}</span>
           </button>
         </div>
       </div>
@@ -390,6 +374,8 @@ export class HudController {
   public closeOverlay(): void {
     this.stopRollup();
     this.overlayMode = 'playing';
+    this.topBarEl.classList.remove('is-hidden');
+    this.overlayHostEl.classList.remove('is-hub-fullscreen');
     this.overlayHostEl.classList.add('is-hidden');
     this.overlayHostEl.innerHTML = '';
   }

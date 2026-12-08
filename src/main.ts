@@ -1,7 +1,7 @@
 import './style.css';
 import { SoundEngine } from './audio/soundEngine';
 import { getLevelByNumber, getRegionContinent, TOTAL_LEVELS } from './game/levels';
-import { Simulation } from './game/simulation';
+import { Simulation, UNIT_SPEED } from './game/simulation';
 import {
   getDefeatCoins,
   getNextLockedSkin,
@@ -213,6 +213,9 @@ function boot(): void {
       })),
       units: simulation.units.length,
       streams: simulation.streams.length,
+      unitSpeed: UNIT_SPEED,
+      provinceCount: simulation.islands.length,
+      hubFullscreen: hud.getOverlayMode() === 'hub',
       regenRates: simulation.getEffectiveRegenRates(),
       macroSlices: getRegionContinent(simulation.level.regionId).slices.map((s) => ({
         levelId: s.levelId,
@@ -276,7 +279,11 @@ function boot(): void {
       }
     }
 
-    renderer.render(simulation, pointer.getDragState(), dt);
+    if (hud.getOverlayMode() === 'hub') {
+      renderer.renderContinentHub(getLevelByNumber(activeLevelNum), dt);
+    } else {
+      renderer.render(simulation, pointer.getDragState(), dt);
+    }
     hud.update(simulation.getBalance());
 
     requestAnimationFrame(frame);

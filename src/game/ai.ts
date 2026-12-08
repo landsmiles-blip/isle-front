@@ -2,8 +2,6 @@ import type { AiFactionConfig, EnemyFaction, Faction, Island } from './types';
 
 type DispatchFn = (sourceIds: string[], targetId: string, faction: Faction) => boolean;
 
-const EARLY_GAME_SECONDS = 35;
-
 /**
  * Fair, deliberate multi-faction AI controller with mandatory opening grace
  * periods, 100% dispatch evaluation, and anti-dogpiling early targeting.
@@ -27,6 +25,7 @@ export class AiController {
   public update(
     dt: number,
     elapsedTime: number,
+    earlyGameSeconds: number,
     islands: readonly Island[],
     activeSourceIds: ReadonlySet<string>,
     dispatch: DispatchFn,
@@ -40,13 +39,21 @@ export class AiController {
 
       const span = Math.max(0.1, cfg.intervalMax - cfg.intervalMin);
       this.timers.set(cfg.faction, cfg.intervalMin + Math.random() * span);
-      this.evaluateFactionMove(cfg, elapsedTime, islands, activeSourceIds, dispatch);
+      this.evaluateFactionMove(
+        cfg,
+        elapsedTime,
+        earlyGameSeconds,
+        islands,
+        activeSourceIds,
+        dispatch,
+      );
     }
   }
 
   private evaluateFactionMove(
     cfg: AiFactionConfig,
     elapsedTime: number,
+    earlyGameSeconds: number,
     islands: readonly Island[],
     activeSourceIds: ReadonlySet<string>,
     dispatch: DispatchFn,
@@ -66,7 +73,7 @@ export class AiController {
       return;
     }
 
-    const isEarlyGame = elapsedTime < EARLY_GAME_SECONDS;
+    const isEarlyGame = elapsedTime < earlyGameSeconds;
     const nonPlayerTargets = allEnemies.filter((isl) => isl.faction !== 'player');
     const candidateTargets =
       isEarlyGame && nonPlayerTargets.length > 0 ? nonPlayerTargets : allEnemies;
@@ -78,7 +85,7 @@ export class AiController {
     // 1. Evaluate 100%-dispatch attacks where source.troops >= effectiveDefense + 3
     for (const source of ownedReady) {
       for (const target of candidateTargets) {
-        const score = this.scoreAttack(cfg, elapsedTime, source, target);
+        const score = this.scoreAttack(cfg, isEarlyGame, source, target);
         if (score > bestScore) {
           bestScore = score;
           bestSourceIds = [source.id];
@@ -94,7 +101,7 @@ export class AiController {
           if (target.faction !== 'player') {
             continue;
           }
-          const score = this.scoreAttack(cfg, elapsedTime, source, target);
+          const score = this.scoreAttack(cfg, isEarlyGame, source, target);
           if (score > bestScore) {
             bestScore = score;
             bestSourceIds = [source.id];
@@ -122,7 +129,7 @@ export class AiController {
         const combinedTroops = pair[0].troops + pair[1].troops;
         const toughness = target.type === 'fortress' ? 1.35 : 1.0;
         const effectiveDefense = Math.ceil(target.troops * toughness);
-        if (combinedTroops < effectiveDefense + 3) {
+        if (combinedTroops < effectiveDefense + 4) {
           continue;
         }
         const avgDist =
@@ -170,7 +177,7 @@ export class AiController {
 
   private scoreAttack(
     cfg: AiFactionConfig,
-    elapsedTime: number,
+    isEarlyGame: boolean,
     source: Island,
     target: Island,
   ): number {
@@ -183,7 +190,6 @@ export class AiController {
     }
 
     const dist = Math.hypot(target.nx - source.nx, target.ny - source.ny);
-    const isEarlyGame = elapsedTime < EARLY_GAME_SECONDS;
 
     let typeBonus = 0;
     if (target.type === 'citadel') {

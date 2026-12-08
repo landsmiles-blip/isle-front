@@ -33,6 +33,7 @@ export interface RegionSliceDef {
 export interface RegionContinentDef {
   regionId: 1 | 2 | 3;
   regionName: 'Arcadia' | 'Solaria' | 'Veridia';
+  regionSeed: number;
   levelIds: readonly number[];
   slices: readonly RegionSliceDef[];
 }
@@ -119,6 +120,9 @@ export interface TroopUnit {
   ny: number;
   angle: number;
   lateralOffset: number;
+  jitterX: number;
+  jitterY: number;
+  bobPhase: number;
 }
 
 export type SimEvent =

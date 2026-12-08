@@ -1,4 +1,4 @@
-import type { LevelConfig, Point2D } from './types';
+import type { LevelConfig, Point2D, RegionSliceDef } from './types';
 
 export interface PolygonBounds {
   minX: number;
@@ -189,4 +189,108 @@ export function computeLevelVoronoi(level: LevelConfig): Map<string, Point2D[]> 
     }
   }
   return allCells;
+}
+
+function hashEdgeSigned(a: Point2D, b: Point2D, seed: number): {
+  offsetNorm: number;
+  nx: number;
+  ny: number;
+  len: number;
+} {
+  const forward = a[0] < b[0] || (a[0] === b[0] && a[1] <= b[1]);
+  const p0 = forward ? a : b;
+  const p1 = forward ? b : a;
+
+  const dx = p1[0] - p0[0];
+  const dy = p1[1] - p0[1];
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) {
+    return { offsetNorm: 0, nx: 0, ny: 0, len: 0 };
+  }
+
+  // Canonical quantized endpoints ensure shared edges produce identical displacement
+  const q0x = Math.round(p0[0] * 10000);
+  const q0y = Math.round(p0[1] * 10000);
+  const q1x = Math.round(p1[0] * 10000);
+  const q1y = Math.round(p1[1] * 10000);
+  const h =
+    Math.sin(q0x * 12.9898 + q0y * 78.233 + q1x * 37.719 + q1y * 93.173 + seed * 19.19) *
+    43758.5453123;
+  const unit01 = h - Math.floor(h);
+  const offsetNorm = (unit01 - 0.5) * 2; // [-1, 1]
+
+  return {
+    offsetNorm,
+    nx: -dy / len,
+    ny: dx / len,
+    len,
+  };
+}
+
+/**
+ * Subdivides a polygon using deterministic canonical-edge midpoint displacement
+ * so adjacent polygons sharing an edge produce identical organic curves.
+ */
+export function subdivideOrganicPolygon(
+  poly: readonly Point2D[],
+  seed: number,
+  roughness = 0.14,
+  iterations = 3,
+): Point2D[] {
+  if (poly.length < 3) {
+    return [...poly];
+  }
+
+  let current: Point2D[] = [...poly];
+  for (let iter = 0; iter < iterations; iter++) {
+    const next: Point2D[] = [];
+    const iterRoughness = roughness * Math.pow(0.62, iter);
+
+    for (let i = 0; i < current.length; i++) {
+      const a = current[i];
+      const b = current[(i + 1) % current.length];
+      next.push(a);
+
+      const { offsetNorm, nx, ny, len } = hashEdgeSigned(a, b, seed + iter * 97);
+      if (len >= 0.018) {
+        const amp = Math.min(0.028, len * iterRoughness);
+        const mx = (a[0] + b[0]) * 0.5 + nx * amp * offsetNorm;
+        const my = (a[1] + b[1]) * 0.5 + ny * amp * offsetNorm;
+        next.push([mx, my]);
+      }
+    }
+    current = next;
+  }
+
+  return current;
+}
+
+export interface OrganicRegionSlice {
+  levelId: number;
+  macroPolygon: Point2D[];
+  extraPolygons: Point2D[][];
+}
+
+export function buildOrganicContinentSlices(
+  slices: readonly RegionSliceDef[],
+  regionSeed: number,
+): OrganicRegionSlice[] {
+  return slices.map((slice) => ({
+    levelId: slice.levelId,
+    macroPolygon: subdivideOrganicPolygon(slice.macroPolygon, regionSeed, 0.15, 3),
+    extraPolygons: (slice.extraPolygons ?? []).map((p, idx) =>
+      subdivideOrganicPolygon(p, regionSeed + slice.levelId * 31 + idx * 7, 0.14, 3),
+    ),
+  }));
+}
+
+export function computeOrganicLevelVoronoi(level: LevelConfig): Map<string, Point2D[]> {
+  const baseCells = computeLevelVoronoi(level);
+  const organic = new Map<string, Point2D[]>();
+  const seedBase = level.id * 503 + level.regionId * 71;
+
+  for (const [id, poly] of baseCells.entries()) {
+    organic.set(id, subdivideOrganicPolygon(poly, seedBase, 0.11, 2));
+  }
+  return organic;
 }
