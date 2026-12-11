@@ -19,7 +19,9 @@ export class SoundEngine {
   private ctx: AudioContext | null = null;
   private filterNode: BiquadFilterNode | null = null;
   private masterGain: GainNode | null = null;
-  private muted: boolean;
+  private userMuted: boolean;
+  private platformMuted = false;
+  private suspended = false;
   private lastLaunchTime = 0;
   private lastImpactTime = 0;
   private lastClashTime = 0;
@@ -27,23 +29,55 @@ export class SoundEngine {
   private impactStep = 0;
 
   constructor(initialMuted = false) {
-    this.muted = initialMuted;
+    this.userMuted = initialMuted;
   }
 
   public isMuted(): boolean {
-    return this.muted;
+    return this.userMuted || this.platformMuted;
+  }
+
+  public isUserMuted(): boolean {
+    return this.userMuted;
   }
 
   public setMuted(muted: boolean): void {
-    this.muted = muted;
+    this.userMuted = muted;
+  }
+
+  public setPlatformMuted(muted: boolean): void {
+    this.platformMuted = muted;
+    this.syncAudioContextPower();
+  }
+
+  public setSuspended(suspended: boolean): void {
+    this.suspended = suspended;
+    this.syncAudioContextPower();
   }
 
   public toggleMute(): boolean {
-    this.muted = !this.muted;
-    if (!this.muted) {
+    this.userMuted = !this.userMuted;
+    if (!this.isMuted()) {
       this.unlock();
     }
-    return this.muted;
+    this.syncAudioContextPower();
+    return this.isMuted();
+  }
+
+  private syncAudioContextPower(): void {
+    if (!this.ctx) {
+      return;
+    }
+    try {
+      if (this.suspended || this.isMuted()) {
+        if (this.ctx.state === 'running') {
+          void this.ctx.suspend();
+        }
+      } else if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+    } catch {
+      // Ignore AudioContext state errors.
+    }
   }
 
   public unlock(): void {
@@ -318,7 +352,7 @@ export class SoundEngine {
   }
 
   private getReadyChain(): { ctx: AudioContext; dest: AudioNode } | null {
-    if (this.muted || !this.ctx || !this.filterNode) {
+    if (this.isMuted() || this.suspended || !this.ctx || !this.filterNode) {
       return null;
     }
     if (this.ctx.state === 'suspended') {

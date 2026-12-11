@@ -5,14 +5,18 @@ import { Simulation, UNIT_SPEED } from './game/simulation';
 import {
   getDefeatCoins,
   getNextLockedSkin,
+  getScaledWarChestCoins,
   getUpgradeCost,
   getVictoryCoins,
   loadProgress,
+  sanitizeLoadedProgress,
   saveProgress,
+  STORAGE_KEY,
   type SavedProgress,
 } from './game/storage';
 import type { PinSkinId, UpgradeState } from './game/types';
 import { PointerController } from './input/pointerController';
+import { BridgeAdapter } from './platform/bridgeAdapter';
 import { CanvasRenderer } from './render/canvasRenderer';
 import { HudController, type UpgradeKind } from './ui/hud';
 
@@ -41,7 +45,7 @@ function toUpgradeState(progress: SavedProgress): UpgradeState {
   };
 }
 
-function boot(): void {
+async function boot(): Promise<void> {
   const canvasEl = document.getElementById('game-canvas');
   const hudRootEl = document.getElementById('hud-root');
 
@@ -51,13 +55,62 @@ function boot(): void {
 
   const progress = loadProgress(TOTAL_LEVELS);
   const queryLevel = parseQueryLevel();
-  let activeLevelNum = queryLevel ?? progress.currentLevel;
+  const bridge = new BridgeAdapter();
 
-  const sound = new SoundEngine(progress.muted);
+  let sound = new SoundEngine(progress.muted);
+  let hud: HudController | null = null;
+  let platformPaused = false;
+  let lastTimestamp = performance.now();
+  let simulation: Simulation | null = null;
+
+  await bridge.initialize({
+    onAudioStateChange: (enabled: boolean) => {
+      sound.setPlatformMuted(!enabled);
+      hud?.syncMuteButton(sound.isMuted());
+    },
+    onPauseStateChange: (paused: boolean) => {
+      platformPaused = paused;
+      sound.setSuspended(paused);
+      if (paused) {
+        bridge.sendGameplayStopped();
+      } else {
+        lastTimestamp = performance.now();
+        if (hud?.getOverlayMode() === 'playing' && simulation?.gameState === 'playing') {
+          bridge.sendGameplayStarted();
+        }
+      }
+    },
+  });
+
+  const cloudRaw = await bridge.loadCloudStorage(STORAGE_KEY);
+  if (cloudRaw) {
+    const cloudProgress = sanitizeLoadedProgress(cloudRaw, TOTAL_LEVELS);
+    if (progress.coins === 0 && progress.highestUnlocked === 1 && progress.giftProgress === 0) {
+      Object.assign(progress, cloudProgress);
+    } else {
+      progress.highestUnlocked = Math.max(progress.highestUnlocked, cloudProgress.highestUnlocked);
+      progress.coins = Math.max(progress.coins, cloudProgress.coins);
+    }
+    saveProgress(progress);
+  }
+
+  sound = new SoundEngine(progress.muted);
+  sound.setPlatformMuted(!bridge.isAudioEnabled());
+  platformPaused = bridge.isPaused();
+  sound.setSuspended(platformPaused);
+
+  let activeLevelNum = queryLevel ?? progress.currentLevel;
   const initialLevel = getLevelByNumber(activeLevelNum);
-  const simulation = new Simulation(initialLevel, toUpgradeState(progress));
+  const sim = new Simulation(initialLevel, toUpgradeState(progress));
+  simulation = sim;
+
   const renderer = new CanvasRenderer(canvasEl);
   renderer.setSelectedSkin(progress.selectedSkin);
+
+  const persistProgress = (): void => {
+    saveProgress(progress);
+    void bridge.saveCloudStorage(STORAGE_KEY, progress);
+  };
 
   const unlockAudio = (): void => {
     sound.unlock();
@@ -65,38 +118,46 @@ function boot(): void {
   window.addEventListener('pointerdown', unlockAudio, { passive: true });
   window.addEventListener('click', unlockAudio, { passive: true });
 
-  let hud: HudController;
   let outcomeRecordedForLevel = false;
   let completedLevelConfig = initialLevel;
 
   const pointer = new PointerController({
     canvas: canvasEl,
     getViewport: () => renderer.getViewport(),
-    getIslands: () => simulation.islands,
-    getLandmasses: () => simulation.level.landmasses,
-    isPlaying: () => simulation.gameState === 'playing' && hud.getOverlayMode() === 'playing',
+    getIslands: () => sim.islands,
+    getLandmasses: () => sim.level.landmasses,
+    isPlaying: () =>
+      !platformPaused && sim.gameState === 'playing' && hud?.getOverlayMode() === 'playing',
     onDispatch: (sourceIds, targetId) => {
-      simulation.dispatchTroops(sourceIds, targetId, 'player');
+      sim.dispatchTroops(sourceIds, targetId, 'player');
     },
   });
 
-  const startLevel = (levelNum: number, persistCurrent: boolean): void => {
+  const startLevel = (levelNum: number, persistCurrent: boolean, fromHub = false): void => {
     activeLevelNum = levelNum;
     const cfg = getLevelByNumber(levelNum);
     if (persistCurrent) {
       progress.currentLevel = levelNum;
       progress.highestUnlocked = Math.max(progress.highestUnlocked, levelNum);
-      saveProgress(progress);
+      persistProgress();
     }
 
     outcomeRecordedForLevel = false;
-    simulation.reset(cfg, toUpgradeState(progress));
+    sim.reset(cfg, toUpgradeState(progress));
     pointer.reset();
     renderer.clearEffects();
-    renderer.triggerIntroSettle();
+    if (fromHub) {
+      renderer.triggerHubFlyZoom(cfg);
+    } else {
+      renderer.triggerIntroSettle();
+    }
     renderer.setSelectedSkin(progress.selectedSkin);
-    hud.setLevel(cfg);
-    hud.update(simulation.getBalance());
+    hud?.setLevel(cfg, fromHub);
+    hud?.update(sim.getBalance());
+    bridge.sendLevelStarted(cfg.id);
+    if (!platformPaused) {
+      bridge.sendGameplayStarted();
+    }
   };
 
   const handleBuyUpgrade = (kind: UpgradeKind): boolean => {
@@ -119,7 +180,7 @@ function boot(): void {
     } else {
       progress.coinBonusLvl += 1;
     }
-    saveProgress(progress);
+    persistProgress();
     sound.playUpgrade();
     return true;
   };
@@ -127,36 +188,37 @@ function boot(): void {
   hud = new HudController({
     root: hudRootEl,
     totalLevels: TOTAL_LEVELS,
-    initialMuted: progress.muted,
+    initialMuted: sound.isMuted(),
     onRestart: () => {
-      startLevel(activeLevelNum, false);
+      startLevel(activeLevelNum, false, false);
     },
     onToggleMute: () => {
-      const muted = sound.toggleMute();
-      progress.muted = muted;
-      saveProgress(progress);
-      return muted;
+      const effectiveMuted = sound.toggleMute();
+      progress.muted = sound.isUserMuted();
+      persistProgress();
+      return effectiveMuted;
     },
     onOpenHub: () => {
       pointer.reset();
-      hud.showHub(getLevelByNumber(activeLevelNum), progress);
+      bridge.sendGameplayStopped();
+      hud?.showHub(getLevelByNumber(activeLevelNum), progress);
     },
     onTapPlay: () => {
-      startLevel(activeLevelNum, true);
+      startLevel(activeLevelNum, true, true);
     },
     onContinueFromGift: () => {
       const nextNum = completedLevelConfig.id >= TOTAL_LEVELS ? 1 : completedLevelConfig.id + 1;
       if (completedLevelConfig.opensHubAfterWin) {
         activeLevelNum = nextNum;
         progress.currentLevel = nextNum;
-        saveProgress(progress);
+        persistProgress();
         const nextCfg = getLevelByNumber(nextNum);
-        simulation.reset(nextCfg, toUpgradeState(progress));
+        sim.reset(nextCfg, toUpgradeState(progress));
         renderer.clearEffects();
-        hud.update(simulation.getBalance());
-        hud.showHub(nextCfg, progress);
+        hud?.update(sim.getBalance());
+        hud?.showHub(nextCfg, progress);
       } else {
-        startLevel(nextNum, true);
+        startLevel(nextNum, true, false);
       }
     },
     onClaimGift: () => {
@@ -167,11 +229,11 @@ function boot(): void {
         progress.selectedSkin = nextSkin;
         renderer.setSelectedSkin(nextSkin);
       } else {
-        bonusCoins = 300;
+        bonusCoins = getScaledWarChestCoins(progress);
         progress.coins += bonusCoins;
       }
       progress.giftProgress = 0;
-      saveProgress(progress);
+      persistProgress();
       sound.playGiftClaim();
       return { unlockedSkin: nextSkin, bonusCoins };
     },
@@ -179,7 +241,7 @@ function boot(): void {
     onSelectSkin: (skin: PinSkinId) => {
       progress.selectedSkin = skin;
       renderer.setSelectedSkin(skin);
-      saveProgress(progress);
+      persistProgress();
     },
     onCoinTick: (step: number) => {
       sound.playCoinTick(step);
@@ -187,7 +249,11 @@ function boot(): void {
   });
 
   hud.setLevel(initialLevel);
-  hud.update(simulation.getBalance());
+  hud.update(sim.getBalance());
+  bridge.sendLevelStarted(initialLevel.id);
+  if (!platformPaused) {
+    bridge.sendGameplayStarted();
+  }
 
   window.addEventListener('resize', () => {
     renderer.resize();
@@ -196,95 +262,107 @@ function boot(): void {
   // Lightweight read-only debug accessor for automated QA checks
   (window as unknown as Record<string, unknown>).__ISLEFRONT__ = {
     getState: () => ({
-      overlayMode: hud.getOverlayMode(),
-      gameState: simulation.gameState,
-      levelId: simulation.level.id,
-      elapsedTime: simulation.elapsedTime,
-      clashCount: simulation.clashCount,
-      aiMoveCount: simulation.aiMoveCount,
-      hasPlayerDispatched: simulation.hasPlayerDispatched,
-      islands: simulation.islands.map((i) => ({
+      overlayMode: hud?.getOverlayMode() ?? 'playing',
+      gameState: sim.gameState,
+      levelId: sim.level.id,
+      elapsedTime: sim.elapsedTime,
+      clashCount: sim.clashCount,
+      aiMoveCount: sim.aiMoveCount,
+      hasPlayerDispatched: sim.hasPlayerDispatched,
+      islands: sim.islands.map((i) => ({
         id: i.id,
         faction: i.faction,
         troops: i.troops,
         nx: i.nx,
         ny: i.ny,
         type: i.type,
+        landmassIndex: i.landmassIndex,
       })),
-      units: simulation.units.length,
-      streams: simulation.streams.length,
+      units: sim.units.length,
+      streams: sim.streams.length,
       unitSpeed: UNIT_SPEED,
-      provinceCount: simulation.islands.length,
-      hubFullscreen: hud.getOverlayMode() === 'hub',
-      regenRates: simulation.getEffectiveRegenRates(),
-      macroSlices: getRegionContinent(simulation.level.regionId).slices.map((s) => ({
+      provinceCount: sim.islands.length,
+      hubFullscreen: hud?.getOverlayMode() === 'hub',
+      platformPaused,
+      soundMuted: sound.isMuted(),
+      warChestCoins: getScaledWarChestCoins(progress),
+      flyZoom: renderer.getFlyZoomState(),
+      bridge: bridge.getDebugState(),
+      regenRates: sim.getEffectiveRegenRates(),
+      macroSlices: getRegionContinent(sim.level.regionId).slices.map((s) => ({
         levelId: s.levelId,
         state:
-          s.levelId < simulation.level.id
+          s.levelId < sim.level.id
             ? 'conquered'
-            : s.levelId === simulation.level.id
+            : s.levelId === sim.level.id
               ? 'active'
               : 'upcoming',
       })),
       onboardingVisible:
-        simulation.level.id === 1 &&
-        !simulation.hasPlayerDispatched &&
+        sim.level.id === 1 &&
+        !sim.hasPlayerDispatched &&
         !pointer.getDragState().active &&
-        simulation.gameState === 'playing',
+        sim.gameState === 'playing' &&
+        !renderer.getFlyZoomState().active,
       progress: { ...progress },
     }),
     getViewport: () => renderer.getViewport(),
-    sim: simulation,
+    sim,
+    bridge,
   };
 
-  let lastTimestamp = performance.now();
+  lastTimestamp = performance.now();
 
   const frame = (now: number): void => {
     const dt = (now - lastTimestamp) / 1000;
     lastTimestamp = now;
 
-    if (hud.getOverlayMode() === 'playing') {
-      simulation.step(dt);
-      const events = simulation.consumeEvents();
+    if (!platformPaused && hud?.getOverlayMode() === 'playing') {
+      sim.step(dt);
+      const events = sim.consumeEvents();
       if (events.length > 0) {
         renderer.processEvents(events);
         sound.handleEvents(events);
       }
 
-      if (simulation.gameState !== 'playing' && !outcomeRecordedForLevel) {
+      if (sim.gameState !== 'playing' && !outcomeRecordedForLevel) {
         outcomeRecordedForLevel = true;
-        completedLevelConfig = simulation.level;
+        completedLevelConfig = sim.level;
+        bridge.sendGameplayStopped();
 
-        if (simulation.gameState === 'victory') {
+        if (sim.gameState === 'victory') {
+          bridge.sendLevelCompleted(sim.level.id);
           progress.winStreak += 1;
           const reward = getVictoryCoins(
-            simulation.level.id,
+            sim.level.id,
             progress.coinBonusLvl,
             progress.winStreak,
           );
           progress.coins += reward;
           progress.giftProgress = Math.min(4, progress.giftProgress + 1);
-          const unlockedNext = Math.min(TOTAL_LEVELS, simulation.level.id + 1);
+          const unlockedNext = Math.min(TOTAL_LEVELS, sim.level.id + 1);
           progress.highestUnlocked = Math.max(progress.highestUnlocked, unlockedNext);
-          progress.currentLevel = simulation.level.id >= TOTAL_LEVELS ? 1 : unlockedNext;
-          saveProgress(progress);
-          hud.showOutcome('victory', reward, simulation.level, progress);
+          progress.currentLevel = sim.level.id >= TOTAL_LEVELS ? 1 : unlockedNext;
+          persistProgress();
+          hud?.showOutcome('victory', reward, sim.level, progress);
         } else {
+          bridge.sendLevelFailed(sim.level.id);
           progress.winStreak = 0;
-          const consolation = getDefeatCoins(simulation.level.id, progress.coinBonusLvl);
+          const consolation = getDefeatCoins(sim.level.id, progress.coinBonusLvl);
           progress.coins += consolation;
-          saveProgress(progress);
-          hud.showOutcome('defeat', consolation, simulation.level, progress);
+          persistProgress();
+          hud?.showOutcome('defeat', consolation, sim.level, progress);
         }
       }
     }
 
-    if (hud.getOverlayMode() === 'hub') {
-      renderer.renderContinentHub(getLevelByNumber(activeLevelNum), dt);
+    if (hud?.getOverlayMode() === 'hub') {
+      renderer.renderContinentHub(getLevelByNumber(activeLevelNum), platformPaused ? 0 : dt);
     } else {
-      renderer.render(simulation, pointer.getDragState(), dt);
+      renderer.render(sim, pointer.getDragState(), platformPaused ? 0 : dt);
     }
-    hud.update(simulation.getBalance());
+    hud?.update(sim.getBalance());
+    bridge.sendGameReady();
 
     requestAnimationFrame(frame);
   };
@@ -292,4 +370,4 @@ function boot(): void {
   requestAnimationFrame(frame);
 }
 
-boot();
+void boot();

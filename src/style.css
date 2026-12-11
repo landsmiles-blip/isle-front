@@ -170,7 +170,14 @@ body,
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
   pointer-events: none;
+  opacity: 1;
+  transition: opacity 180ms ease;
   padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
+
+.overlay-host.is-hub-exiting {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .hub-fs-top {
@@ -245,6 +252,30 @@ body,
 
 .meta-emblem.is-gift {
   background: #dcfce7;
+}
+
+.meta-emblem.is-war-chest {
+  background: linear-gradient(180deg, #fef9c3 0%, #fde68a 100%);
+  border: 1.5px solid #f59e0b;
+}
+
+.meta-card.is-war-chest-card {
+  border-color: #fde68a;
+}
+
+.meta-badge.is-war-chest {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+@keyframes giftUnlockPop {
+  0% { transform: scale(0.84); }
+  55% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+.is-unlock-burst {
+  animation: giftUnlockPop 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .meta-badge {
@@ -350,11 +381,19 @@ body,
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
 }
 
+.gift-seg.is-filled.is-gold {
+  background: linear-gradient(180deg, #facc15 0%, #d97706 100%);
+}
+
 .gift-progress-label {
   font-size: 13px;
   font-weight: 800;
   color: #15803d;
   margin-bottom: 14px;
+}
+
+.gift-progress-label.is-war-chest {
+  color: #b45309;
 }
 
 .gift-preview-card {
@@ -370,6 +409,46 @@ body,
   font-size: 13px;
   font-weight: 800;
   color: #1e293b;
+}
+
+.gift-preview-card.is-silhouette {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.gift-preview-card.is-war-chest {
+  background: linear-gradient(180deg, #fefce8 0%, #fef3c7 100%);
+  border-color: #f59e0b;
+  color: #92400e;
+}
+
+.gift-silhouette-stage {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: #e2e8f0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gift-mystery-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #1d4ed8;
+  color: #ffffff;
+  border: 1.5px solid #ffffff;
+  font-size: 10px;
+  font-weight: 900;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }
 
 /* Primary & Secondary CTAs */
@@ -398,6 +477,11 @@ body,
 .meta-btn-primary.is-claim {
   background: #16a34a;
   box-shadow: 0 6px 16px rgba(22, 163, 74, 0.3);
+}
+
+.meta-btn-primary.is-gold-claim {
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+  box-shadow: 0 6px 16px rgba(217, 119, 6, 0.34);
 }
 
 .meta-btn-primary:hover {

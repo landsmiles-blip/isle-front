@@ -3,6 +3,7 @@ import {
   getNextLockedSkin,
   getPlayerProduceSpeed,
   getPlayerStartUnits,
+  getScaledWarChestCoins,
   getUpgradeCost,
   getWinStreakMultiplier,
   type SavedProgress,
@@ -50,17 +51,28 @@ const SKIN_LABELS: Record<PinSkinId, string> = {
   star: 'Star Citadel',
 };
 
-function renderSkinSvg(skin: PinSkinId, size = 22): string {
+function renderSkinSvg(skin: PinSkinId, size = 22, silhouette = false): string {
+  const fill = silhouette ? '#1E293B' : '#1D4ED8';
+  const stroke = silhouette ? '#475569' : '#FFFFFF';
   if (skin === 'classic') {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="2"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="${fill}" stroke="${stroke}" stroke-width="2"/></svg>`;
   }
   if (skin === 'shield') {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><path d="M5 6 C12 3 12 3 19 6 L18 13 C16 18 12 21 12 21 C12 21 8 18 6 13 Z" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.8"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><path d="M5 6 C12 3 12 3 19 6 L18 13 C16 18 12 21 12 21 C12 21 8 18 6 13 Z" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/></svg>`;
   }
   if (skin === 'hex') {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.8"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><polygon points="12,3 20,7.5 20,16.5 12,21 4,16.5 4,7.5" fill="${fill}" stroke="${stroke}" stroke-width="1.8"/></svg>`;
   }
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><polygon points="12,2 14.9,8.4 21.8,9.2 16.6,13.9 18,20.8 12,17.3 6,20.8 7.4,13.9 2.2,9.2 9.1,8.4" fill="#1D4ED8" stroke="#FFFFFF" stroke-width="1.5"/></svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24"><polygon points="12,2 14.9,8.4 21.8,9.2 16.6,13.9 18,20.8 12,17.3 6,20.8 7.4,13.9 2.2,9.2 9.1,8.4" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/></svg>`;
+}
+
+function renderWarChestSvg(size = 38): string {
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24">
+    <path d="M4 10h16v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-9z" fill="#F59E0B" stroke="#92400E" stroke-width="1.6"/>
+    <path d="M3 9c0-2.8 4-5 9-5s9 2.2 9 5v2H3V9z" fill="#FDE047" stroke="#92400E" stroke-width="1.6"/>
+    <rect x="10" y="9" width="4" height="4.5" rx="1" fill="#FEF3C7" stroke="#92400E" stroke-width="1.4"/>
+    <circle cx="12" cy="11.2" r="0.8" fill="#92400E"/>
+  </svg>`;
 }
 
 /**
@@ -121,9 +133,13 @@ export class HudController {
     return this.overlayMode;
   }
 
-  public setLevel(_level: LevelConfig): void {
+  public setLevel(_level: LevelConfig, fadeFromHub = false): void {
     this.lastSignature = '';
-    this.closeOverlay();
+    if (fadeFromHub) {
+      this.fadeOutHub();
+    } else {
+      this.closeOverlay();
+    }
   }
 
   public syncMuteButton(muted: boolean): void {
@@ -227,45 +243,86 @@ export class HudController {
     this.latestProgress = progress;
     this.overlayMode = 'gift';
 
-    const filledCount = unlockedSkin ? 4 : Math.max(0, Math.min(4, progress.giftProgress));
-    const canClaim = !unlockedSkin && filledCount >= 4;
+    const claimedChest = bonusCoins > 0;
+    const claimedAny = Boolean(unlockedSkin || claimedChest);
+    const filledCount = claimedAny ? 4 : Math.max(0, Math.min(4, progress.giftProgress));
+    const canClaim = !claimedAny && filledCount >= 4;
     const nextSkin = unlockedSkin ?? getNextLockedSkin(progress.unlockedSkins);
-    const previewSkin = nextSkin ?? progress.selectedSkin;
+    const isWarChestTrack = !unlockedSkin && nextSkin === null;
+    const warChestCoins = bonusCoins > 0 ? bonusCoins : getScaledWarChestCoins(progress);
+    const formattedChest = warChestCoins.toLocaleString('en-US');
 
     const segsHtml = Array.from({ length: 4 }, (_, i) => {
       const filled = i < filledCount ? 'is-filled' : '';
-      return `<div class="gift-seg ${filled}"></div>`;
+      const gold = isWarChestTrack ? 'is-gold' : '';
+      return `<div class="gift-seg ${filled} ${gold}"></div>`;
     }).join('');
 
-    const previewText = unlockedSkin
-      ? `Unlocked: ${SKIN_LABELS[unlockedSkin]}!`
-      : nextSkin
-        ? `Next Skin: ${SKIN_LABELS[nextSkin]}`
-        : bonusCoins > 0
-          ? `Bonus: +${bonusCoins} Coins!`
-          : 'All Skins Unlocked (+300 Coins at 4/4)';
-
-    const btnHtml = canClaim
-      ? `<button type="button" class="meta-btn-primary is-claim" id="btn-claim-gift">CLAIM</button>`
-      : `<button type="button" class="meta-btn-primary" id="btn-continue">CONTINUE</button>`;
-
-    this.overlayHostEl.innerHTML = `
-      <div class="meta-card">
-        <div class="meta-emblem is-gift">
+    const emblemHtml = isWarChestTrack
+      ? `<div class="meta-emblem is-war-chest ${claimedChest ? 'is-unlock-burst' : ''}">${renderWarChestSvg(40)}</div>`
+      : `<div class="meta-emblem is-gift ${unlockedSkin ? 'is-unlock-burst' : ''}">
           <svg width="38" height="38" viewBox="0 0 24 24">
             <rect x="4" y="10" width="16" height="10" rx="2" fill="#4ADE80" stroke="#15803D" stroke-width="1.6"/>
             <rect x="3" y="7" width="18" height="4" rx="1" fill="#86EFAC" stroke="#15803D" stroke-width="1.6"/>
             <line x1="12" y1="7" x2="12" y2="20" stroke="#15803D" stroke-width="1.8"/>
           </svg>
+        </div>`;
+
+    const badgeText = unlockedSkin
+      ? 'SKIN UNLOCKED!'
+      : isWarChestTrack
+        ? claimedChest
+          ? 'WAR CHEST CLAIMED!'
+          : 'WAR CHEST'
+        : 'REWARD TRACK';
+
+    const titleText = isWarChestTrack ? 'WAR CHEST' : 'GIFT';
+
+    let previewCardHtml = '';
+    if (unlockedSkin) {
+      previewCardHtml = `
+        <div class="gift-preview-card is-unlock-burst">
+          ${renderSkinSvg(unlockedSkin, 28, false)}
+          <span>Unlocked: ${SKIN_LABELS[unlockedSkin]}!</span>
         </div>
-        <div class="meta-badge is-gift">${unlockedSkin ? 'UNLOCKED!' : 'REWARD TRACK'}</div>
-        <h1 class="meta-title">GIFT</h1>
+      `;
+    } else if (nextSkin) {
+      const text = canClaim ? 'Mystery Skin Ready!' : 'Next Skin at 4/4';
+      previewCardHtml = `
+        <div class="gift-preview-card is-silhouette" id="gift-silhouette-preview">
+          <div class="gift-silhouette-stage">
+            ${renderSkinSvg(nextSkin, 30, true)}
+            <span class="gift-mystery-badge">?</span>
+          </div>
+          <span>${text}</span>
+        </div>
+      `;
+    } else {
+      const text = claimedChest
+        ? `Bonus: +${formattedChest} Coins!`
+        : canClaim
+          ? `War Chest Ready: +${formattedChest} Coins!`
+          : `War Chest: +${formattedChest} Coins at 4/4`;
+      previewCardHtml = `
+        <div class="gift-preview-card is-war-chest ${claimedChest ? 'is-unlock-burst' : ''}" id="gift-war-chest-preview">
+          ${renderWarChestSvg(28)}
+          <span>${text}</span>
+        </div>
+      `;
+    }
+
+    const btnHtml = canClaim
+      ? `<button type="button" class="meta-btn-primary ${isWarChestTrack ? 'is-gold-claim' : 'is-claim'}" id="btn-claim-gift">${isWarChestTrack ? 'OPEN CHEST' : 'CLAIM'}</button>`
+      : `<button type="button" class="meta-btn-primary" id="btn-continue">CONTINUE</button>`;
+
+    this.overlayHostEl.innerHTML = `
+      <div class="meta-card ${isWarChestTrack ? 'is-war-chest-card' : ''}">
+        ${emblemHtml}
+        <div class="meta-badge ${isWarChestTrack ? 'is-war-chest' : 'is-gift'}">${badgeText}</div>
+        <h1 class="meta-title">${titleText}</h1>
         <div class="gift-segments">${segsHtml}</div>
-        <div class="gift-progress-label" id="gift-progress-text">${filledCount}/4</div>
-        <div class="gift-preview-card">
-          ${renderSkinSvg(previewSkin, 24)}
-          <span>${previewText}</span>
-        </div>
+        <div class="gift-progress-label ${isWarChestTrack ? 'is-war-chest' : ''}" id="gift-progress-text">${filledCount}/4</div>
+        ${previewCardHtml}
         <div class="meta-actions">${btnHtml}</div>
       </div>
     `;
@@ -287,6 +344,7 @@ export class HudController {
     this.latestProgress = progress;
     this.overlayMode = 'hub';
     this.topBarEl.classList.add('is-hidden');
+    this.overlayHostEl.classList.remove('is-hub-exiting');
     this.overlayHostEl.classList.add('is-hub-fullscreen');
 
     const startCost = getUpgradeCost(progress.startUnitsLvl);
@@ -371,11 +429,25 @@ export class HudController {
     });
   }
 
+  public fadeOutHub(): void {
+    this.stopRollup();
+    this.overlayMode = 'playing';
+    this.topBarEl.classList.remove('is-hidden');
+    this.overlayHostEl.classList.add('is-hub-exiting');
+    window.setTimeout(() => {
+      if (this.overlayMode === 'playing' && this.overlayHostEl.classList.contains('is-hub-exiting')) {
+        this.overlayHostEl.classList.remove('is-hub-fullscreen', 'is-hub-exiting');
+        this.overlayHostEl.classList.add('is-hidden');
+        this.overlayHostEl.innerHTML = '';
+      }
+    }, 180);
+  }
+
   public closeOverlay(): void {
     this.stopRollup();
     this.overlayMode = 'playing';
     this.topBarEl.classList.remove('is-hidden');
-    this.overlayHostEl.classList.remove('is-hub-fullscreen');
+    this.overlayHostEl.classList.remove('is-hub-fullscreen', 'is-hub-exiting');
     this.overlayHostEl.classList.add('is-hidden');
     this.overlayHostEl.innerHTML = '';
   }

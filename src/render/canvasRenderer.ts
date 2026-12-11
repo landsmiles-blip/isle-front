@@ -3,6 +3,7 @@ import {
   getPolygonsBounds,
   transformPointBetweenBounds,
   type OrganicRegionSlice,
+  type PolygonBounds,
 } from '../game/geometry';
 import { getRegionContinent } from '../game/levels';
 import type { Simulation } from '../game/simulation';
@@ -104,6 +105,17 @@ export class CanvasRenderer {
   private readonly organicContinentCache = new Map<number, OrganicRegionSlice[]>();
   private animTime = 0;
   private introTimer = 0.3;
+  private flyZoom = {
+    active: false,
+    duration: 0.45,
+    remaining: 0,
+    startScale: 1,
+    startFocusX: 0,
+    startFocusY: 0,
+    endFocusX: 0,
+    endFocusY: 0,
+    currentScale: 1,
+  };
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -130,7 +142,64 @@ export class CanvasRenderer {
   }
 
   public triggerIntroSettle(): void {
+    this.flyZoom.active = false;
+    this.flyZoom.remaining = 0;
+    this.flyZoom.currentScale = 1;
     this.introTimer = 0.3;
+  }
+
+  public triggerHubFlyZoom(level: LevelConfig): void {
+    this.resize();
+    const slices = this.getOrganicRegionSlices(level.regionId);
+    const activeSlice = slices.find((s) => s.levelId === level.id);
+    if (!activeSlice) {
+      this.triggerIntroSettle();
+      return;
+    }
+
+    const { hubVp, srcBounds: srcAll, dstBounds: dstHub } = this.computeHubTransform(slices);
+    const sliceBounds = getPolygonsBounds([activeSlice.macroPolygon, ...activeSlice.extraPolygons]);
+    const hMinMapped = transformPointBetweenBounds([sliceBounds.minX, sliceBounds.minY], srcAll, dstHub);
+    const hMaxMapped = transformPointBetweenBounds([sliceBounds.maxX, sliceBounds.maxY], srcAll, dstHub);
+    const hMin = worldToScreen(hubVp, hMinMapped[0], hMinMapped[1]);
+    const hMax = worldToScreen(hubVp, hMaxMapped[0], hMaxMapped[1]);
+    const hCenterX = (hMin.x + hMax.x) * 0.5;
+    const hCenterY = (hMin.y + hMax.y) * 0.5;
+    const hSpan = Math.hypot(hMax.x - hMin.x, hMax.y - hMin.y);
+
+    const playBounds = getPolygonsBounds(level.landmasses);
+    const pMin = worldToScreen(this.viewport, playBounds.minX, playBounds.minY);
+    const pMax = worldToScreen(this.viewport, playBounds.maxX, playBounds.maxY);
+    const pCenterX = (pMin.x + pMax.x) * 0.5;
+    const pCenterY = (pMin.y + pMax.y) * 0.5;
+    const pSpan = Math.hypot(pMax.x - pMin.x, pMax.y - pMin.y);
+
+    const startScale = Math.max(0.28, Math.min(0.92, hSpan / Math.max(1, pSpan)));
+
+    this.introTimer = 0;
+    this.flyZoom = {
+      active: true,
+      duration: 0.45,
+      remaining: 0.45,
+      startScale,
+      startFocusX: hCenterX,
+      startFocusY: hCenterY,
+      endFocusX: pCenterX,
+      endFocusY: pCenterY,
+      currentScale: startScale,
+    };
+  }
+
+  public getFlyZoomState(): { active: boolean; progress: number; scale: number } {
+    if (!this.flyZoom.active) {
+      return { active: false, progress: 1, scale: 1 };
+    }
+    const progress = Math.max(0, Math.min(1, 1 - this.flyZoom.remaining / this.flyZoom.duration));
+    return {
+      active: true,
+      progress: Number(progress.toFixed(3)),
+      scale: Number(this.flyZoom.currentScale.toFixed(3)),
+    };
   }
 
   public resize(): void {
@@ -167,6 +236,13 @@ export class CanvasRenderer {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     this.animTime += safeDt;
     this.introTimer = Math.max(0, this.introTimer - safeDt);
+    if (this.flyZoom.active) {
+      this.flyZoom.remaining = Math.max(0, this.flyZoom.remaining - safeDt);
+      if (this.flyZoom.remaining <= 0) {
+        this.flyZoom.active = false;
+        this.flyZoom.currentScale = 1;
+      }
+    }
     this.resize();
     this.updateEffects(safeDt);
 
@@ -177,18 +253,32 @@ export class CanvasRenderer {
     ctx.fillStyle = SEA_BG;
     ctx.fillRect(0, 0, this.viewport.viewW, this.viewport.viewH);
 
-    // 2. Smooth 300ms subtle zoom-in settle around playfield center
-    const introProgress = 1 - this.introTimer / 0.3;
-    const ease = 1 - Math.pow(1 - introProgress, 3);
-    const zoom = 0.92 + 0.08 * ease;
-    const centerX = this.viewport.originX + this.viewport.playW * 0.5;
-    const centerY = this.viewport.originY + this.viewport.playH * 0.5;
-
+    // 2. Smooth 450ms Hub-to-Level camera fly-zoom OR 300ms intro settle
     ctx.save();
-    if (zoom < 0.9999) {
-      ctx.translate(centerX, centerY);
-      ctx.scale(zoom, zoom);
-      ctx.translate(-centerX, -centerY);
+    let pinAlpha = 1;
+    if (this.flyZoom.active) {
+      const progress = Math.max(0, Math.min(1, 1 - this.flyZoom.remaining / this.flyZoom.duration));
+      const ease = 1 - Math.pow(1 - progress, 3);
+      const scale = this.flyZoom.startScale + (1 - this.flyZoom.startScale) * ease;
+      const fx = this.flyZoom.startFocusX + (this.flyZoom.endFocusX - this.flyZoom.startFocusX) * ease;
+      const fy = this.flyZoom.startFocusY + (this.flyZoom.endFocusY - this.flyZoom.startFocusY) * ease;
+      this.flyZoom.currentScale = scale;
+
+      ctx.translate(fx, fy);
+      ctx.scale(scale, scale);
+      ctx.translate(-this.flyZoom.endFocusX, -this.flyZoom.endFocusY);
+      pinAlpha = Math.min(1, progress * 1.55);
+    } else if (this.introTimer > 0) {
+      const introProgress = 1 - this.introTimer / 0.3;
+      const ease = 1 - Math.pow(1 - introProgress, 3);
+      const zoom = 0.92 + 0.08 * ease;
+      const centerX = this.viewport.originX + this.viewport.playW * 0.5;
+      const centerY = this.viewport.originY + this.viewport.playH * 0.5;
+      if (zoom < 0.9999) {
+        ctx.translate(centerX, centerY);
+        ctx.scale(zoom, zoom);
+        ctx.translate(-centerX, -centerY);
+      }
     }
 
     // 3. Macro-continent background silhouettes (conquered faded Blue + upcoming pale Gray)
@@ -207,7 +297,8 @@ export class CanvasRenderer {
       sim.level.id === 1 &&
       !sim.hasPlayerDispatched &&
       sim.gameState === 'playing' &&
-      sim.level.onboardingTargetId
+      sim.level.onboardingTargetId &&
+      !this.flyZoom.active
     ) {
       this.drawOnboardingHint(ctx, sim);
     }
@@ -218,8 +309,15 @@ export class CanvasRenderer {
     }
 
     // 8. Clean territory pins + bold black numerals underneath
-    for (const island of sim.islands) {
-      this.drawTerritoryPin(ctx, island, drag, sim.elapsedTime);
+    if (pinAlpha > 0.05) {
+      ctx.save();
+      if (pinAlpha < 0.999) {
+        ctx.globalAlpha = pinAlpha;
+      }
+      for (const island of sim.islands) {
+        this.drawTerritoryPin(ctx, island, drag, sim.elapsedTime);
+      }
+      ctx.restore();
     }
 
     // 9. Sparks & confetti
@@ -360,20 +458,13 @@ export class CanvasRenderer {
     return built;
   }
 
-  public renderContinentHub(upcomingLevel: LevelConfig, dt: number): void {
-    const safeDt = Math.min(Math.max(dt, 0), 0.05);
-    this.animTime += safeDt;
-    this.resize();
-
-    const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-
+  private computeHubTransform(slices: readonly OrganicRegionSlice[]): {
+    hubVp: ViewportTransform;
+    srcBounds: PolygonBounds;
+    dstBounds: PolygonBounds;
+  } {
     const viewW = this.viewport.viewW;
     const viewH = this.viewport.viewH;
-    ctx.fillStyle = SEA_BG;
-    ctx.fillRect(0, 0, viewW, viewH);
-
-    // Safe open canvas band between floating top bar and bottom upgrade dock
     const topPad = Math.max(70, viewH * 0.1);
     const bottomPad = viewH < 640 ? 172 : Math.max(216, viewH * 0.27);
     const sidePad = Math.max(20, viewW * 0.05);
@@ -398,10 +489,9 @@ export class CanvasRenderer {
       unitScale: Math.min(playW, playH) / 1000,
     };
 
-    const slices = this.getOrganicRegionSlices(upcomingLevel.regionId);
     const allPolys = slices.flatMap((s) => [s.macroPolygon, ...s.extraPolygons]);
     const srcBounds = getPolygonsBounds(allPolys);
-    const dstBounds = {
+    const dstBounds: PolygonBounds = {
       minX: 0.04,
       minY: 0.04,
       maxX: 0.96,
@@ -411,6 +501,25 @@ export class CanvasRenderer {
       cx: 0.5,
       cy: 0.5,
     };
+
+    return { hubVp, srcBounds, dstBounds };
+  }
+
+  public renderContinentHub(upcomingLevel: LevelConfig, dt: number): void {
+    const safeDt = Math.min(Math.max(dt, 0), 0.05);
+    this.animTime += safeDt;
+    this.resize();
+
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+
+    const viewW = this.viewport.viewW;
+    const viewH = this.viewport.viewH;
+    ctx.fillStyle = SEA_BG;
+    ctx.fillRect(0, 0, viewW, viewH);
+
+    const slices = this.getOrganicRegionSlices(upcomingLevel.regionId);
+    const { hubVp, srcBounds, dstBounds } = this.computeHubTransform(slices);
 
     const traceHubPoly = (poly: readonly Point2D[], ox = 0, oy = 0): void => {
       if (poly.length < 3) return;
@@ -934,18 +1043,77 @@ export class CanvasRenderer {
     let endX = drag.cursorX;
     let endY = drag.cursorY;
     let hasValidTarget = false;
+    const targetIsland = drag.hoveredTargetId ? sim.getIsland(drag.hoveredTargetId) : undefined;
 
-    if (drag.hoveredTargetId) {
-      const target = sim.getIsland(drag.hoveredTargetId);
-      if (target) {
-        const targetPos = worldToScreen(vp, target.nx, target.ny);
-        endX = targetPos.x;
-        endY = targetPos.y;
-        hasValidTarget = true;
+    if (targetIsland) {
+      const targetPos = worldToScreen(vp, targetIsland.nx, targetIsland.ny);
+      endX = targetPos.x;
+      endY = targetPos.y;
+      hasValidTarget = true;
+    }
+
+    const drawSeaArc = (
+      sx: number,
+      sy: number,
+      ex: number,
+      ey: number,
+      vivid: boolean,
+    ): { ctrlX: number; ctrlY: number } => {
+      const dx = ex - sx;
+      const dy = ey - sy;
+      const len = Math.hypot(dx, dy);
+      const midX = (sx + ex) * 0.5;
+      const midY = (sy + ey) * 0.5;
+      const nx = len > 1 ? -dy / len : 0;
+      const ny = len > 1 ? dx / len : 0;
+      const arcLift = Math.min(44, Math.max(16, len * 0.2));
+      const ctrlX = midX + nx * (ny > 0 ? -arcLift : arcLift);
+      const ctrlY = midY + ny * (ny > 0 ? -arcLift : arcLift);
+
+      ctx.save();
+      ctx.setLineDash(vivid ? [9, 6] : [7, 7]);
+      ctx.lineDashOffset = -this.animTime * 34;
+      ctx.lineCap = 'round';
+
+      if (vivid) {
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, ex, ey);
+        ctx.lineWidth = 7;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.stroke();
+      }
+
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.quadraticCurveTo(ctrlX, ctrlY, ex, ey);
+      ctx.lineWidth = vivid ? 4 : 2.5;
+      ctx.strokeStyle = vivid ? '#0284C7' : 'rgba(2, 132, 199, 0.36)';
+      ctx.stroke();
+      ctx.restore();
+
+      return { ctrlX, ctrlY };
+    };
+
+    ctx.save();
+
+    // Subtle dashed sea-lane guide arc to offshore harbors ONLY while actively dragging
+    const primarySource = sim.getIsland(drag.selectedSourceIds[0]);
+    if (primarySource) {
+      const pStart = worldToScreen(vp, primarySource.nx, primarySource.ny);
+      for (const isl of sim.islands) {
+        if (
+          isl.landmassIndex > 0 &&
+          isl.type === 'harbor' &&
+          isl.landmassIndex !== primarySource.landmassIndex &&
+          isl.id !== drag.hoveredTargetId
+        ) {
+          const hPos = worldToScreen(vp, isl.nx, isl.ny);
+          drawSeaArc(pStart.x, pStart.y, hPos.x, hPos.y, false);
+        }
       }
     }
 
-    ctx.save();
     for (const sourceId of drag.selectedSourceIds) {
       if (sourceId === drag.hoveredTargetId) {
         continue;
@@ -962,15 +1130,25 @@ export class CanvasRenderer {
         continue;
       }
 
-      const angle = Math.atan2(dy, dx);
+      const isCrossWaterHarbor = Boolean(
+        targetIsland &&
+          targetIsland.landmassIndex !== source.landmassIndex &&
+          (targetIsland.landmassIndex > 0 || source.landmassIndex > 0),
+      );
 
-      ctx.beginPath();
-      ctx.moveTo(start.x, start.y);
-      ctx.lineTo(endX, endY);
-      ctx.lineWidth = 10;
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = hasValidTarget ? 'rgba(29, 78, 216, 0.52)' : 'rgba(59, 130, 246, 0.36)';
-      ctx.stroke();
+      let angle = Math.atan2(dy, dx);
+      if (isCrossWaterHarbor) {
+        const { ctrlX, ctrlY } = drawSeaArc(start.x, start.y, endX, endY, true);
+        angle = Math.atan2(endY - ctrlY, endX - ctrlX);
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(start.x, start.y);
+        ctx.lineTo(endX, endY);
+        ctx.lineWidth = 10;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = hasValidTarget ? 'rgba(29, 78, 216, 0.52)' : 'rgba(59, 130, 246, 0.36)';
+        ctx.stroke();
+      }
 
       const headLen = 13;
       const tipX = hasValidTarget ? endX - Math.cos(angle) * 18 : endX;
@@ -987,7 +1165,7 @@ export class CanvasRenderer {
         tipY - headLen * Math.sin(angle + Math.PI / 6),
       );
       ctx.closePath();
-      ctx.fillStyle = 'rgba(29, 78, 216, 0.85)';
+      ctx.fillStyle = isCrossWaterHarbor ? '#0284C7' : 'rgba(29, 78, 216, 0.85)';
       ctx.fill();
     }
     ctx.restore();

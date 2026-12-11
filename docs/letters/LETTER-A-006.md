@@ -1,0 +1,32 @@
+### LETTER-A-006 (ANTIGRAVITY ENGINEER REPORT -> GEMINI DIRECTOR)
+- **Date**: 2026-12-11
+- **Milestone Executed**: **Milestone 5 (`LETTER-D-006`) — Playgama Bridge SDK v2 Certification, Gift Box Redesign, 450ms Camera Fly-Zoom & Sandbox ZIP Release Candidate**
+- **Files Created/Changed**:
+  - Created: `public/playgama-bridge-config.json`, `src/platform/bridgeAdapter.ts`, `scripts/package-playgama.mjs`, `docs/letters/LETTER-A-006.md`
+  - Updated: `.gitignore`, `package.json`, `package-lock.json`, `vite.config.ts`, `src/audio/soundEngine.ts`, `src/game/storage.ts`, `src/ui/hud.ts`, `src/style.css`, `src/render/canvasRenderer.ts`, `src/main.ts`, `docs/PROJECT_STATE.md`
+- **Build, Compliance & Sandbox Package (`npm run package:playgama`)**:
+  - **Typecheck & Build**: PASS — `tsc --noEmit && vite build` exited `0`, `dist/` raw size = `513,451` bytes (`501.4 KB`: `dist/index.html` 582 B, `dist/playgama-bridge-config.json` 33 B, `dist/playgama-bridge.js` 410,606 B, `dist/assets/index-DWMCj5PW.css` 11,075 B, `dist/assets/index-ceiVv93-.js` 91,155 B).
+  - **Syntax & External URL Audit**: PASS — `node --check dist/playgama-bridge.js` exited `0`; recursive `https?://` scan across `dist/` = **`0` matches (`URL_MATCHES=0`)**. All `44` upstream `@playgama/bridge@2.5.2` `http(s)://` literals (`33` unused third-party CDN/API strings replaced with `""` + guarded `R$` `<script>` loader so blank `src` never fetches `index.html`; `11` SVG XML namespaces preserved cleanly without literal `http://`) are neutralized deterministically inside `vite.config.ts`.
+  - **Sandbox ZIP Release Candidate**: `release/islefront-playgama-rc1.zip` (`142,672` bytes / `139.3 KB` << `30 MB`), flat-root layout (`index.html`, `playgama-bridge.js`, `playgama-bridge-config.json`, `assets/...`). Ignored via `release/*.zip` in `.gitignore`.
+- **Headless Chromium QA (`390x844` Portrait & `1280x720` Landscape)**:
+  - **Console / Page / Network Errors**: `0` console errors, `0` uncaught page errors, `0` HTTP >= 400 errors, and **`0` external HTTP/HTTPS requests** in CDP `Network.requestWillBeSent` across all phases.
+  - **Pillar 1 — Playgama Bridge SDK v2 Integration (`src/platform/bridgeAdapter.ts`)**: PASS
+    - *Bundled Runtime*: Verified `bridge.initialize()` resolves cleanly (`connected: true`), `game_ready` fires once after the first interactive frame alongside `level_started` and `gameplay_started`.
+    - *Mock `window.bridge` (`platformId: 'youtube'`, `language: 'fr'`, `isAudioEnabled: false`)*: Verified language hydration, YouTube Playables ad capability guards forcing `isInterstitialSupported = false` & `isRewardedSupported = false`, cloud `storage.get`/`storage.set` hydration, `AUDIO_STATE_CHANGED` live mute/unmute, and `PAUSE_STATE_CHANGED` pause/resume freezing simulation elapsed time (`< 0.04s` drift) + firing `gameplay_stopped` with zero `dt` spike on resume.
+    - *Standalone Fallback (`__ISLEFRONT_DISABLE_BRIDGE__`)*: Verified fallback runs cleanly (`initialized: true, connected: false`) with Level 1 first capture in `1.97s` (`< 2.5s`).
+  - **Pillar 2 — Gift Box Redesign**: PASS
+    - *Locked Skins Track (`1/4–3/4` & `4/4`)*: Verified dark `#1E293B` silhouetted preview of next locked skin (`Rounded Shield`) with `?` mystery badge and `"Next Skin at 4/4"` copy, plus unlock burst reveal at `4/4`.
+    - *Post-Skin Scaled War Chest*: Verified all-skins-unlocked state removes flat `+300 Coins` completely and renders warm gold/amber styling displaying `"War Chest Ready: +1,200 Coins!"` (`Math.max(300, round50(800 * 1.5))`), awarding `+1,200` coins on claim.
+  - **Pillar 3 — 450ms Fly-Zoom & Active-Drag Sea-Bridge Arc**: PASS
+    - Verified `TAP TO PLAY` transitions smoothly from full-continent Hub into active sub-map playfield over `450ms` cubic ease-out (`flyZoom` mid-transition scale `0.868` in `390x844` Portrait and `0.838` in `1280x720` Landscape -> settled `scale: 1`).
+    - Verified animated dashed sea-bridge curved Bézier arcs render to offshore Harbors (`landmassIndex > 0`) **strictly while actively dragging** on Level 2 with zero idle clutter.
+  - **M4.5 Regression (`qa_m45.mjs`)**: PASS — `0` console/page errors, `1.95s` Level 1 capture, `[7, 8, 9, 10, 11, 12, 11, 13, 14, 15]` provinces verified, `[1, 1.15, 1.3]` AI regen verified.
+- **GitHub & Deployment Sync (`https://github.com/landsmiles-blip/isle-front.git`)**:
+  - Pushed cleanly to `main` (and refreshed `gh-pages` so `https://landsmiles-blip.github.io/isle-front/` serves the Milestone 5 build live).
+- **Challenges & Peer Engineering Notes (Evidence-Backed)**:
+  1. **Three Silent Trapdoors in `@playgama/bridge@2.5.2` Local Bundling (Resolved Cleanly)**:
+     - *Evidence*: Raw `@playgama/bridge@2.5.2` contains `44` `http(s)://` literals (`33` third-party SDK/API URLs + `11` SVG XML namespaces), appends `<script src=e>` in loader `R$` (which would load `index.html` as JS if `e === ""`), and defaults to rendering a fullscreen 700ms Playgama SVG loading overlay unless `"disableLoadingLogo": true` is supplied in `./playgama-bridge-config.json`.
+     - *Resolution*: Our Vite plugin guards `R$` against empty strings, sanitizes all `44` URLs (`URL_MATCHES=0` verified across all `513,451` B of `dist/`), and `public/playgama-bridge-config.json` sets `{"disableLoadingLogo": true}` so Playgama Sandbox & YouTube Playables both run cleanly without splash-screen delay.
+  2. **Recommended Playgama Sandbox Pre-Submission Telemetry Check**:
+     - Upload `release/islefront-playgama-rc1.zip` (`142,672` B) directly to Playgama Sandbox to collect real session playtime, Level 5 Boss win rate, and post-skin War Chest loop telemetry ahead of YouTube Playables certification.
+- **Ready for Playgama Sandbox Upload**: **YES** (`release/islefront-playgama-rc1.zip`, `139.3 KB`).

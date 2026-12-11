@@ -1,6 +1,6 @@
 import { PIN_SKIN_ORDER, type PinSkinId, type UpgradeState } from './types';
 
-const STORAGE_KEY = 'islefront_progress_v2';
+export const STORAGE_KEY = 'islefront_progress_v2';
 
 export interface SavedProgress extends UpgradeState {
   currentLevel: number;
@@ -53,34 +53,41 @@ function sanitizeSkins(raw: unknown): PinSkinId[] {
   return PIN_SKIN_ORDER.filter((skin) => valid.has(skin));
 }
 
+export function sanitizeLoadedProgress(rawObj: unknown, maxLevel: number): SavedProgress {
+  if (!rawObj || typeof rawObj !== 'object') {
+    return { ...DEFAULT_PROGRESS, unlockedSkins: [...DEFAULT_PROGRESS.unlockedSkins] };
+  }
+  const parsed = rawObj as Partial<SavedProgress>;
+  const highestUnlocked = clampLevel(parsed.highestUnlocked, maxLevel);
+  const currentLevel = Math.min(highestUnlocked, clampLevel(parsed.currentLevel, maxLevel));
+  const unlockedSkins = sanitizeSkins(parsed.unlockedSkins);
+  const selectedSkin =
+    parsed.selectedSkin && unlockedSkins.includes(parsed.selectedSkin)
+      ? parsed.selectedSkin
+      : 'classic';
+
+  return {
+    currentLevel,
+    highestUnlocked,
+    coins: clampInt(parsed.coins, 0, 9999999, 0),
+    winStreak: clampInt(parsed.winStreak, 0, 999, 0),
+    giftProgress: clampInt(parsed.giftProgress, 0, 4, 0),
+    unlockedSkins,
+    selectedSkin,
+    startUnitsLvl: clampInt(parsed.startUnitsLvl, 1, 99, 1),
+    produceSpeedLvl: clampInt(parsed.produceSpeedLvl, 1, 99, 1),
+    coinBonusLvl: clampInt(parsed.coinBonusLvl, 1, 99, 1),
+    muted: Boolean(parsed.muted),
+  };
+}
+
 export function loadProgress(maxLevel: number): SavedProgress {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
       return { ...DEFAULT_PROGRESS, unlockedSkins: [...DEFAULT_PROGRESS.unlockedSkins] };
     }
-    const parsed = JSON.parse(raw) as Partial<SavedProgress>;
-    const highestUnlocked = clampLevel(parsed.highestUnlocked, maxLevel);
-    const currentLevel = Math.min(highestUnlocked, clampLevel(parsed.currentLevel, maxLevel));
-    const unlockedSkins = sanitizeSkins(parsed.unlockedSkins);
-    const selectedSkin =
-      parsed.selectedSkin && unlockedSkins.includes(parsed.selectedSkin)
-        ? parsed.selectedSkin
-        : 'classic';
-
-    return {
-      currentLevel,
-      highestUnlocked,
-      coins: clampInt(parsed.coins, 0, 9999999, 0),
-      winStreak: clampInt(parsed.winStreak, 0, 999, 0),
-      giftProgress: clampInt(parsed.giftProgress, 0, 4, 0),
-      unlockedSkins,
-      selectedSkin,
-      startUnitsLvl: clampInt(parsed.startUnitsLvl, 1, 99, 1),
-      produceSpeedLvl: clampInt(parsed.produceSpeedLvl, 1, 99, 1),
-      coinBonusLvl: clampInt(parsed.coinBonusLvl, 1, 99, 1),
-      muted: Boolean(parsed.muted),
-    };
+    return sanitizeLoadedProgress(JSON.parse(raw) as unknown, maxLevel);
   } catch {
     return { ...DEFAULT_PROGRESS, unlockedSkins: [...DEFAULT_PROGRESS.unlockedSkins] };
   }
@@ -96,6 +103,23 @@ export function saveProgress(progress: SavedProgress): void {
 
 export function getUpgradeCost(level: number): number {
   return 100 * Math.pow(2, Math.max(0, Math.floor(level) - 1));
+}
+
+export function getCheapestUpgradeCost(state: UpgradeState): number {
+  return Math.min(
+    getUpgradeCost(state.startUnitsLvl),
+    getUpgradeCost(state.produceSpeedLvl),
+    getUpgradeCost(state.coinBonusLvl),
+  );
+}
+
+/**
+ * Post-skin infinite loop reward scales dynamically with the player's current
+ * upgrade curve so every 4/4 War Chest stays motivating as upgrades scale.
+ */
+export function getScaledWarChestCoins(state: UpgradeState): number {
+  const scaled = Math.round((getCheapestUpgradeCost(state) * 1.5) / 50) * 50;
+  return Math.max(300, scaled);
 }
 
 export function getPlayerStartUnits(startUnitsLvl: number): number {
