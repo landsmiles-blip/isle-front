@@ -7,19 +7,19 @@ import {
 } from '../game/geometry';
 import { getRegionContinent } from '../game/levels';
 import type { Simulation } from '../game/simulation';
-import {
-  computeViewport,
-  worldToScreen,
-  type DragState,
-  type Faction,
-  type Island,
-  type LevelConfig,
-  type PinSkinId,
-  type Point2D,
-  type SimEvent,
-  type TroopUnit,
-  type ViewportTransform,
+import type {
+  DragState,
+  Faction,
+  Island,
+  LevelConfig,
+  PinSkinId,
+  Point2D,
+  RegionId,
+  SimEvent,
+  TroopUnit,
+  ViewportTransform,
 } from '../game/types';
+import { computeViewport, worldToScreen } from '../game/types';
 
 interface FactionPalette {
   fill: string;
@@ -105,15 +105,37 @@ export class CanvasRenderer {
   private readonly organicContinentCache = new Map<number, OrganicRegionSlice[]>();
   private animTime = 0;
   private introTimer = 0.3;
-  private flyZoom = {
+  private cameraAnim: {
+    active: boolean;
+    mode: 'none' | 'flyZoom' | 'interSlicePan';
+    duration: number;
+    remaining: number;
+    easeType: 'out' | 'inOut';
+    startScale: number;
+    startAnchorX: number;
+    startAnchorY: number;
+    endAnchorX: number;
+    endAnchorY: number;
+    startScreenX: number;
+    startScreenY: number;
+    endScreenX: number;
+    endScreenY: number;
+    currentScale: number;
+  } = {
     active: false,
+    mode: 'none',
     duration: 0.45,
     remaining: 0,
+    easeType: 'out',
     startScale: 1,
-    startFocusX: 0,
-    startFocusY: 0,
-    endFocusX: 0,
-    endFocusY: 0,
+    startAnchorX: 0,
+    startAnchorY: 0,
+    endAnchorX: 0,
+    endAnchorY: 0,
+    startScreenX: 0,
+    startScreenY: 0,
+    endScreenX: 0,
+    endScreenY: 0,
     currentScale: 1,
   };
 
@@ -142,9 +164,10 @@ export class CanvasRenderer {
   }
 
   public triggerIntroSettle(): void {
-    this.flyZoom.active = false;
-    this.flyZoom.remaining = 0;
-    this.flyZoom.currentScale = 1;
+    this.cameraAnim.active = false;
+    this.cameraAnim.mode = 'none';
+    this.cameraAnim.remaining = 0;
+    this.cameraAnim.currentScale = 1;
     this.introTimer = 0.3;
   }
 
@@ -177,28 +200,129 @@ export class CanvasRenderer {
     const startScale = Math.max(0.28, Math.min(0.92, hSpan / Math.max(1, pSpan)));
 
     this.introTimer = 0;
-    this.flyZoom = {
+    this.cameraAnim = {
       active: true,
+      mode: 'flyZoom',
       duration: 0.45,
       remaining: 0.45,
+      easeType: 'out',
       startScale,
-      startFocusX: hCenterX,
-      startFocusY: hCenterY,
-      endFocusX: pCenterX,
-      endFocusY: pCenterY,
+      startAnchorX: pCenterX,
+      startAnchorY: pCenterY,
+      endAnchorX: pCenterX,
+      endAnchorY: pCenterY,
+      startScreenX: hCenterX,
+      startScreenY: hCenterY,
+      endScreenX: pCenterX,
+      endScreenY: pCenterY,
+      currentScale: startScale,
+    };
+  }
+
+  public triggerInterSlicePan(prevLevel: LevelConfig, nextLevel: LevelConfig): void {
+    this.resize();
+    if (prevLevel.regionId !== nextLevel.regionId) {
+      this.triggerIntroSettle();
+      return;
+    }
+
+    const slices = this.getOrganicRegionSlices(nextLevel.regionId);
+    const prevSlice = slices.find((s) => s.levelId === prevLevel.id);
+    const nextSlice = slices.find((s) => s.levelId === nextLevel.id);
+    if (!prevSlice || !nextSlice) {
+      this.triggerIntroSettle();
+      return;
+    }
+
+    const nextMacroBounds = getPolygonsBounds([nextSlice.macroPolygon, ...nextSlice.extraPolygons]);
+    const nextPlayBounds = getPolygonsBounds(nextLevel.landmasses);
+    const prevMacroBounds = getPolygonsBounds([prevSlice.macroPolygon, ...prevSlice.extraPolygons]);
+
+    const prevInNextMinPt = transformPointBetweenBounds(
+      [prevMacroBounds.minX, prevMacroBounds.minY],
+      nextMacroBounds,
+      nextPlayBounds,
+    );
+    const prevInNextMaxPt = transformPointBetweenBounds(
+      [prevMacroBounds.maxX, prevMacroBounds.maxY],
+      nextMacroBounds,
+      nextPlayBounds,
+    );
+    const pinMin = worldToScreen(this.viewport, prevInNextMinPt[0], prevInNextMinPt[1]);
+    const pinMax = worldToScreen(this.viewport, prevInNextMaxPt[0], prevInNextMaxPt[1]);
+    const pinCx = (pinMin.x + pinMax.x) * 0.5;
+    const pinCy = (pinMin.y + pinMax.y) * 0.5;
+    const pinSpan = Math.hypot(pinMax.x - pinMin.x, pinMax.y - pinMin.y);
+
+    const prevPlayBounds = getPolygonsBounds(prevLevel.landmasses);
+    const prevMin = worldToScreen(this.viewport, prevPlayBounds.minX, prevPlayBounds.minY);
+    const prevMax = worldToScreen(this.viewport, prevPlayBounds.maxX, prevPlayBounds.maxY);
+    const prevCx = (prevMin.x + prevMax.x) * 0.5;
+    const prevCy = (prevMin.y + prevMax.y) * 0.5;
+    const prevSpan = Math.hypot(prevMax.x - prevMin.x, prevMax.y - prevMin.y);
+
+    const nextMin = worldToScreen(this.viewport, nextPlayBounds.minX, nextPlayBounds.minY);
+    const nextMax = worldToScreen(this.viewport, nextPlayBounds.maxX, nextPlayBounds.maxY);
+    const nextCx = (nextMin.x + nextMax.x) * 0.5;
+    const nextCy = (nextMin.y + nextMax.y) * 0.5;
+
+    const startScale = Math.max(0.45, Math.min(2.0, prevSpan / Math.max(1, pinSpan)));
+
+    this.introTimer = 0;
+    this.cameraAnim = {
+      active: true,
+      mode: 'interSlicePan',
+      duration: 0.55,
+      remaining: 0.55,
+      easeType: 'inOut',
+      startScale,
+      startAnchorX: pinCx,
+      startAnchorY: pinCy,
+      endAnchorX: nextCx,
+      endAnchorY: nextCy,
+      startScreenX: prevCx,
+      startScreenY: prevCy,
+      endScreenX: nextCx,
+      endScreenY: nextCy,
       currentScale: startScale,
     };
   }
 
   public getFlyZoomState(): { active: boolean; progress: number; scale: number } {
-    if (!this.flyZoom.active) {
+    if (!this.cameraAnim.active || this.cameraAnim.mode !== 'flyZoom') {
       return { active: false, progress: 1, scale: 1 };
     }
-    const progress = Math.max(0, Math.min(1, 1 - this.flyZoom.remaining / this.flyZoom.duration));
+    const progress = Math.max(
+      0,
+      Math.min(1, 1 - this.cameraAnim.remaining / this.cameraAnim.duration),
+    );
     return {
       active: true,
       progress: Number(progress.toFixed(3)),
-      scale: Number(this.flyZoom.currentScale.toFixed(3)),
+      scale: Number(this.cameraAnim.currentScale.toFixed(3)),
+    };
+  }
+
+  public getCameraPanState(): {
+    active: boolean;
+    mode: 'none' | 'flyZoom' | 'interSlicePan';
+    progress: number;
+    scale: number;
+    durationMs: number;
+  } {
+    if (!this.cameraAnim.active) {
+      return { active: false, mode: 'none', progress: 1, scale: 1, durationMs: 0 };
+    }
+    const progress = Math.max(
+      0,
+      Math.min(1, 1 - this.cameraAnim.remaining / this.cameraAnim.duration),
+    );
+    return {
+      active: true,
+      mode: this.cameraAnim.mode,
+      progress: Number(progress.toFixed(3)),
+      scale: Number(this.cameraAnim.currentScale.toFixed(3)),
+      durationMs: Math.round(this.cameraAnim.duration * 1000),
     };
   }
 
@@ -236,11 +360,12 @@ export class CanvasRenderer {
     const safeDt = Math.min(Math.max(dt, 0), 0.05);
     this.animTime += safeDt;
     this.introTimer = Math.max(0, this.introTimer - safeDt);
-    if (this.flyZoom.active) {
-      this.flyZoom.remaining = Math.max(0, this.flyZoom.remaining - safeDt);
-      if (this.flyZoom.remaining <= 0) {
-        this.flyZoom.active = false;
-        this.flyZoom.currentScale = 1;
+    if (this.cameraAnim.active) {
+      this.cameraAnim.remaining = Math.max(0, this.cameraAnim.remaining - safeDt);
+      if (this.cameraAnim.remaining <= 0) {
+        this.cameraAnim.active = false;
+        this.cameraAnim.mode = 'none';
+        this.cameraAnim.currentScale = 1;
       }
     }
     this.resize();
@@ -253,21 +378,42 @@ export class CanvasRenderer {
     ctx.fillStyle = SEA_BG;
     ctx.fillRect(0, 0, this.viewport.viewW, this.viewport.viewH);
 
-    // 2. Smooth 450ms Hub-to-Level camera fly-zoom OR 300ms intro settle
+    // 2. Smooth 450ms Hub fly-zoom OR 550ms inter-slice camera pan OR 300ms intro settle
     ctx.save();
     let pinAlpha = 1;
-    if (this.flyZoom.active) {
-      const progress = Math.max(0, Math.min(1, 1 - this.flyZoom.remaining / this.flyZoom.duration));
-      const ease = 1 - Math.pow(1 - progress, 3);
-      const scale = this.flyZoom.startScale + (1 - this.flyZoom.startScale) * ease;
-      const fx = this.flyZoom.startFocusX + (this.flyZoom.endFocusX - this.flyZoom.startFocusX) * ease;
-      const fy = this.flyZoom.startFocusY + (this.flyZoom.endFocusY - this.flyZoom.startFocusY) * ease;
-      this.flyZoom.currentScale = scale;
+    if (this.cameraAnim.active) {
+      const progress = Math.max(
+        0,
+        Math.min(1, 1 - this.cameraAnim.remaining / this.cameraAnim.duration),
+      );
+      const ease =
+        this.cameraAnim.easeType === 'inOut'
+          ? progress < 0.5
+            ? 4 * progress * progress * progress
+            : 1 - Math.pow(-2 * progress + 2, 3) / 2
+          : 1 - Math.pow(1 - progress, 3);
+      const scale = this.cameraAnim.startScale + (1 - this.cameraAnim.startScale) * ease;
+      const anchorX =
+        this.cameraAnim.startAnchorX +
+        (this.cameraAnim.endAnchorX - this.cameraAnim.startAnchorX) * ease;
+      const anchorY =
+        this.cameraAnim.startAnchorY +
+        (this.cameraAnim.endAnchorY - this.cameraAnim.startAnchorY) * ease;
+      const screenX =
+        this.cameraAnim.startScreenX +
+        (this.cameraAnim.endScreenX - this.cameraAnim.startScreenX) * ease;
+      const screenY =
+        this.cameraAnim.startScreenY +
+        (this.cameraAnim.endScreenY - this.cameraAnim.startScreenY) * ease;
+      this.cameraAnim.currentScale = scale;
 
-      ctx.translate(fx, fy);
+      ctx.translate(screenX, screenY);
       ctx.scale(scale, scale);
-      ctx.translate(-this.flyZoom.endFocusX, -this.flyZoom.endFocusY);
-      pinAlpha = Math.min(1, progress * 1.55);
+      ctx.translate(-anchorX, -anchorY);
+      pinAlpha =
+        this.cameraAnim.mode === 'interSlicePan'
+          ? Math.min(1, Math.max(0.15, (progress - 0.12) * 1.45))
+          : Math.min(1, progress * 1.55);
     } else if (this.introTimer > 0) {
       const introProgress = 1 - this.introTimer / 0.3;
       const ease = 1 - Math.pow(1 - introProgress, 3);
@@ -281,7 +427,7 @@ export class CanvasRenderer {
       }
     }
 
-    // 3. Macro-continent background silhouettes (conquered faded Blue + upcoming pale Gray)
+    // 3. Macro-continent background silhouettes (conquered Blue + upcoming Gray)
     this.drawMacroContinentBackground(ctx, sim);
 
     // 4. Interlocking continents & province polygons
@@ -298,7 +444,7 @@ export class CanvasRenderer {
       !sim.hasPlayerDispatched &&
       sim.gameState === 'playing' &&
       sim.level.onboardingTargetId &&
-      !this.flyZoom.active
+      !this.cameraAnim.active
     ) {
       this.drawOnboardingHint(ctx, sim);
     }
@@ -447,7 +593,7 @@ export class CanvasRenderer {
     ctx.closePath();
   }
 
-  private getOrganicRegionSlices(regionId: 1 | 2 | 3): OrganicRegionSlice[] {
+  private getOrganicRegionSlices(regionId: RegionId): OrganicRegionSlice[] {
     const cached = this.organicContinentCache.get(regionId);
     if (cached) {
       return cached;
@@ -609,16 +755,20 @@ export class CanvasRenderer {
       }
 
       const isConquered = slice.levelId < sim.level.id;
-      const fill = isConquered ? 'rgba(96, 165, 250, 0.30)' : 'rgba(156, 163, 175, 0.24)';
-      const stroke = 'rgba(255, 255, 255, 0.72)';
+      const fill = isConquered ? 'rgba(96, 165, 250, 0.52)' : 'rgba(148, 163, 184, 0.45)';
+      const stroke = isConquered ? 'rgba(255, 255, 255, 0.7)' : 'rgba(255, 255, 255, 0.65)';
 
       const polys = [slice.macroPolygon, ...slice.extraPolygons];
       for (const poly of polys) {
         const mapped = poly.map((pt) => transformPointBetweenBounds(pt, srcBounds, dstBounds));
+        this.tracePolygon(ctx, mapped, 0, 5);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.06)';
+        ctx.fill();
+
         this.tracePolygon(ctx, mapped);
         ctx.fillStyle = fill;
         ctx.fill();
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.lineJoin = 'round';
         ctx.strokeStyle = stroke;
         ctx.stroke();

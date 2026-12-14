@@ -88,7 +88,7 @@ export class BridgeAdapter {
 
   public async initialize(
     callbacks: BridgeAdapterCallbacks,
-    timeoutMs = 1500,
+    timeoutMs = 4000,
   ): Promise<void> {
     this.callbacks = callbacks;
     this.bridge = resolveGlobalBridge();
@@ -111,28 +111,33 @@ export class BridgeAdapter {
         ]);
       }
 
-      const platform = this.bridge.platform;
-      this.connected = Boolean(platform);
-      if (platform) {
-        if (typeof platform.id === 'string' && platform.id.length > 0) {
-          this.platformId = platform.id;
-        }
-        if (typeof platform.language === 'string' && platform.language.length > 0) {
-          this.language = platform.language;
+      if (this.bridge.isInitialized === false) {
+        this.connected = false;
+        this.syncLanguageFromNavigator();
+      } else {
+        const platform = this.bridge.platform;
+        this.connected = Boolean(platform);
+        if (platform) {
+          if (typeof platform.id === 'string' && platform.id.length > 0) {
+            this.platformId = platform.id;
+          }
+          if (typeof platform.language === 'string' && platform.language.length > 0) {
+            this.language = platform.language;
+          } else {
+            this.syncLanguageFromNavigator();
+          }
+          if (typeof platform.isAudioEnabled === 'boolean') {
+            this.audioEnabled = platform.isAudioEnabled;
+          }
+          if (typeof platform.isPaused === 'boolean') {
+            this.paused = platform.isPaused;
+          }
         } else {
           this.syncLanguageFromNavigator();
         }
-        if (typeof platform.isAudioEnabled === 'boolean') {
-          this.audioEnabled = platform.isAudioEnabled;
-        }
-        if (typeof platform.isPaused === 'boolean') {
-          this.paused = platform.isPaused;
-        }
-      } else {
-        this.syncLanguageFromNavigator();
-      }
 
-      this.attachBridgeSubscriptions();
+        this.attachBridgeSubscriptions();
+      }
     } catch {
       this.connected = false;
       this.syncLanguageFromNavigator();
@@ -196,14 +201,14 @@ export class BridgeAdapter {
   }
 
   public isInterstitialSupported(): boolean {
-    if (this.platformId === 'youtube') {
+    if (!this.connected || this.platformId === 'youtube') {
       return false;
     }
     return Boolean(this.bridge?.advertisement?.isInterstitialSupported);
   }
 
   public isRewardedSupported(): boolean {
-    if (this.platformId === 'youtube') {
+    if (!this.connected || this.platformId === 'youtube') {
       return false;
     }
     return Boolean(this.bridge?.advertisement?.isRewardedSupported);
@@ -359,6 +364,14 @@ export class BridgeAdapter {
     }
   }
 
+  private getSafePlatformPaused(): boolean {
+    if (!this.connected || !this.bridge?.isInitialized) {
+      return false;
+    }
+    const platPaused = this.bridge.platform?.isPaused;
+    return typeof platPaused === 'boolean' ? platPaused : false;
+  }
+
   private attachVisibilityFallbacks(): void {
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', () => {
@@ -366,8 +379,7 @@ export class BridgeAdapter {
           this.paused = true;
           this.callbacks?.onPauseStateChange(true);
         } else {
-          const platPaused = this.bridge?.platform?.isPaused;
-          this.paused = typeof platPaused === 'boolean' ? platPaused : false;
+          this.paused = this.getSafePlatformPaused();
           this.callbacks?.onPauseStateChange(this.paused);
         }
       });
@@ -378,8 +390,7 @@ export class BridgeAdapter {
         this.callbacks?.onPauseStateChange(true);
       });
       window.addEventListener('focus', () => {
-        const platPaused = this.bridge?.platform?.isPaused;
-        this.paused = typeof platPaused === 'boolean' ? platPaused : false;
+        this.paused = this.getSafePlatformPaused();
         this.callbacks?.onPauseStateChange(this.paused);
       });
     }

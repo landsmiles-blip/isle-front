@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 const ROOT = process.cwd();
 const DIST_DIR = path.join(ROOT, 'dist');
 const RELEASE_DIR = path.join(ROOT, 'release');
-const OUT_ZIP = path.join(RELEASE_DIR, 'islefront-playgama-rc1.zip');
+const OUT_ZIP = path.join(RELEASE_DIR, 'islefront-playgama-rc2.zip');
 const MAX_LIMIT_BYTES = 30 * 1024 * 1024;
 
 function walkFiles(dir) {

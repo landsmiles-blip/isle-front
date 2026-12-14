@@ -3,7 +3,13 @@ import {
   getPolygonsBounds,
   transformPointBetweenBounds,
 } from './geometry';
-import type { IslandConfig, LevelConfig, Point2D, RegionContinentDef } from './types';
+import type {
+  IslandConfig,
+  LevelConfig,
+  Point2D,
+  RegionContinentDef,
+  RegionId,
+} from './types';
 
 export const REGION_CONTINENTS: readonly RegionContinentDef[] = [
   {
@@ -13,26 +19,27 @@ export const REGION_CONTINENTS: readonly RegionContinentDef[] = [
     levelIds: [1, 2, 3],
     slices: [
       {
+        // Broad western sweep
         levelId: 1,
         macroPolygon: [
-          [0.08, 0.84],
-          [0.06, 0.64],
-          [0.11, 0.48],
+          [0.05, 0.82],
+          [0.03, 0.62],
+          [0.09, 0.46],
           [0.28, 0.43],
           [0.48, 0.46],
           [0.54, 0.64],
           [0.50, 0.80],
-          [0.36, 0.90],
-          [0.18, 0.90],
+          [0.36, 0.91],
+          [0.16, 0.90],
         ],
       },
       {
         levelId: 2,
         macroPolygon: [
-          [0.11, 0.48],
-          [0.10, 0.28],
-          [0.24, 0.12],
-          [0.46, 0.10],
+          [0.09, 0.46],
+          [0.07, 0.25],
+          [0.23, 0.09],
+          [0.46, 0.09],
           [0.62, 0.14],
           [0.64, 0.36],
           [0.48, 0.46],
@@ -40,10 +47,10 @@ export const REGION_CONTINENTS: readonly RegionContinentDef[] = [
         ],
         extraPolygons: [
           [
-            [0.01, 0.42],
-            [0.09, 0.41],
-            [0.10, 0.54],
-            [0.02, 0.55],
+            [0.00, 0.41],
+            [0.08, 0.40],
+            [0.09, 0.53],
+            [0.01, 0.54],
           ],
         ],
       },
@@ -71,45 +78,45 @@ export const REGION_CONTINENTS: readonly RegionContinentDef[] = [
     levelIds: [4, 5, 6],
     slices: [
       {
-        // Western peninsula & bay
+        // Western shoulder (Africa-like western curve)
         levelId: 4,
         macroPolygon: [
-          [0.07, 0.72],
-          [0.06, 0.42],
-          [0.14, 0.18],
-          [0.38, 0.11],
+          [0.05, 0.72],
+          [0.03, 0.40],
+          [0.10, 0.15],
+          [0.38, 0.09],
           [0.54, 0.22],
           [0.50, 0.48],
           [0.44, 0.70],
           [0.26, 0.84],
-          [0.12, 0.82],
+          [0.11, 0.82],
         ],
       },
       {
-        // North-Eastern Solaria Citadel plateau
+        // Eastern horn & Solaria Citadel plateau
         levelId: 5,
         macroPolygon: [
           [0.54, 0.22],
           [0.72, 0.12],
-          [0.90, 0.22],
-          [0.95, 0.44],
+          [0.91, 0.20],
+          [0.97, 0.39],
           [0.84, 0.58],
           [0.64, 0.58],
           [0.50, 0.48],
         ],
       },
       {
-        // South-Eastern Four Winds Reach
+        // Southern-tapered cape
         levelId: 6,
         macroPolygon: [
           [0.44, 0.70],
           [0.50, 0.48],
           [0.64, 0.58],
           [0.84, 0.58],
-          [0.94, 0.74],
-          [0.82, 0.90],
-          [0.54, 0.91],
-          [0.36, 0.84],
+          [0.92, 0.74],
+          [0.76, 0.94],
+          [0.55, 0.96],
+          [0.39, 0.85],
         ],
       },
     ],
@@ -133,22 +140,23 @@ export const REGION_CONTINENTS: readonly RegionContinentDef[] = [
         ],
       },
       {
+        // Sprawling eastern plateau + offshore island
         levelId: 8,
         macroPolygon: [
           [0.50, 0.11],
-          [0.74, 0.09],
-          [0.92, 0.20],
-          [0.94, 0.44],
+          [0.75, 0.08],
+          [0.95, 0.19],
+          [0.97, 0.43],
           [0.72, 0.50],
           [0.46, 0.48],
           [0.52, 0.34],
         ],
         extraPolygons: [
           [
-            [0.86, 0.50],
-            [0.96, 0.51],
-            [0.95, 0.62],
-            [0.85, 0.61],
+            [0.87, 0.49],
+            [0.97, 0.50],
+            [0.96, 0.61],
+            [0.86, 0.60],
           ],
         ],
       },
@@ -192,25 +200,117 @@ export const REGION_CONTINENTS: readonly RegionContinentDef[] = [
       },
     ],
   },
+  {
+    regionId: 4,
+    regionName: 'Borealis',
+    regionSeed: 404,
+    levelIds: [11, 12, 13, 14],
+    slices: [
+      {
+        // Twin western peninsulas
+        levelId: 11,
+        macroPolygon: [
+          [0.07, 0.82],
+          [0.05, 0.56],
+          [0.18, 0.44],
+          [0.36, 0.46],
+          [0.48, 0.54],
+          [0.46, 0.76],
+          [0.34, 0.90],
+          [0.15, 0.89],
+        ],
+      },
+      {
+        // Narrow northern isthmus + northwest maritime isle
+        levelId: 12,
+        macroPolygon: [
+          [0.18, 0.44],
+          [0.14, 0.24],
+          [0.30, 0.10],
+          [0.50, 0.12],
+          [0.54, 0.30],
+          [0.48, 0.54],
+          [0.36, 0.46],
+        ],
+        extraPolygons: [
+          [
+            [0.03, 0.34],
+            [0.13, 0.32],
+            [0.14, 0.45],
+            [0.04, 0.47],
+          ],
+        ],
+      },
+      {
+        // Ringed southern sea-fortress arc + inner sea island
+        levelId: 13,
+        macroPolygon: [
+          [0.48, 0.54],
+          [0.68, 0.52],
+          [0.92, 0.54],
+          [0.94, 0.74],
+          [0.80, 0.88],
+          [0.58, 0.86],
+          [0.46, 0.76],
+        ],
+        extraPolygons: [
+          [
+            [0.52, 0.89],
+            [0.66, 0.89],
+            [0.65, 0.99],
+            [0.51, 0.99],
+          ],
+        ],
+      },
+      {
+        // Borealis Grand Finale: Nordic crest + 2 Baltic harbor islands
+        levelId: 14,
+        macroPolygon: [
+          [0.50, 0.12],
+          [0.70, 0.08],
+          [0.90, 0.16],
+          [0.93, 0.36],
+          [0.92, 0.54],
+          [0.68, 0.52],
+          [0.48, 0.54],
+          [0.54, 0.30],
+        ],
+        extraPolygons: [
+          [
+            [0.93, 0.14],
+            [1.04, 0.14],
+            [1.04, 0.29],
+            [0.93, 0.29],
+          ],
+          [
+            [0.94, 0.39],
+            [1.05, 0.39],
+            [1.05, 0.54],
+            [0.94, 0.54],
+          ],
+        ],
+      },
+    ],
+  },
 ];
 
-export function getRegionContinent(regionId: 1 | 2 | 3): RegionContinentDef {
+export function getRegionContinent(regionId: RegionId): RegionContinentDef {
   return REGION_CONTINENTS.find((c) => c.regionId === regionId) ?? REGION_CONTINENTS[0];
 }
 
 const PLAYFIELD_DST_BOUNDS = {
-  minX: 0.08,
-  minY: 0.08,
-  maxX: 0.92,
-  maxY: 0.92,
-  width: 0.84,
-  height: 0.84,
+  minX: 0.13,
+  minY: 0.13,
+  maxX: 0.87,
+  maxY: 0.87,
+  width: 0.74,
+  height: 0.74,
   cx: 0.5,
   cy: 0.5,
 };
 
 function buildSliceGeometry(
-  regionId: 1 | 2 | 3,
+  regionId: RegionId,
   levelId: number,
   macroIslands: IslandConfig[],
 ): { landmasses: Point2D[][]; islands: IslandConfig[] } {
@@ -738,6 +838,222 @@ export const LEVELS: readonly LevelConfig[] = [
       { id: 'r2', landmassIndex: 0, nx: 0.87, ny: 0.52, radius: 50, faction: 'red', type: 'fortress', initialTroops: 18, maxTroops: 65, regenRate: 1.3, shapeSeed: 1013 },
       { id: 'r3', landmassIndex: 0, nx: 0.74, ny: 0.53, radius: 46, faction: 'red', type: 'standard', initialTroops: 18, maxTroops: 65, regenRate: 1.3, shapeSeed: 1014 },
       { id: 'v1', landmassIndex: 0, nx: 0.80, ny: 0.77, radius: 50, faction: 'purple', type: 'standard', initialTroops: 22, maxTroops: 65, regenRate: 1.3, shapeSeed: 1015 },
+    ],
+  }),
+
+  // ===========================================================================
+  // REGION 4: BOREALIS (Levels 11–14, Boss at 14) — AI Regen 1.35/s
+  // ===========================================================================
+
+  // LEVEL 11: Twin Peninsulas — 12 organic provinces (3 factions)
+  makeLevel({
+    id: 11,
+    regionId: 4,
+    regionName: 'Borealis',
+    subStageIndex: 1,
+    subStageTotal: 4,
+    opensHubAfterWin: false,
+    name: 'Twin Peninsulas',
+    subtitle: 'Secure the western cape before rivals cross the strait',
+    isBoss: false,
+    aiFactions: [
+      {
+        faction: 'red',
+        personality: 'aggressor',
+        intervalMin: 3.7,
+        intervalMax: 5.1,
+        minTroopsToSend: 11,
+        initialDelay: 4.0,
+        coordinatedAttack: true,
+      },
+      {
+        faction: 'green',
+        personality: 'expander',
+        intervalMin: 3.9,
+        intervalMax: 5.4,
+        minTroopsToSend: 11,
+        initialDelay: 4.4,
+        coordinatedAttack: true,
+      },
+    ],
+    macroIslands: [
+      { id: 'p1', landmassIndex: 0, nx: 0.14, ny: 0.76, radius: 50, faction: 'player', type: 'harbor', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1101 },
+      { id: 'n1', landmassIndex: 0, nx: 0.12, ny: 0.60, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 6, maxTroops: 65, regenRate: 1.35, shapeSeed: 1102 },
+      { id: 'n2', landmassIndex: 0, nx: 0.24, ny: 0.81, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 7, maxTroops: 65, regenRate: 1.35, shapeSeed: 1103 },
+      { id: 'n3', landmassIndex: 0, nx: 0.22, ny: 0.67, radius: 48, faction: 'neutral', type: 'fortress', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1104 },
+      { id: 'n4', landmassIndex: 0, nx: 0.21, ny: 0.52, radius: 46, faction: 'neutral', type: 'harbor', initialTroops: 8, maxTroops: 65, regenRate: 1.35, shapeSeed: 1105 },
+      { id: 'n5', landmassIndex: 0, nx: 0.34, ny: 0.78, radius: 46, faction: 'neutral', type: 'harbor', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1106 },
+      { id: 'n6', landmassIndex: 0, nx: 0.32, ny: 0.63, radius: 48, faction: 'neutral', type: 'fortress', initialTroops: 11, maxTroops: 65, regenRate: 1.35, shapeSeed: 1107 },
+      { id: 'n7', landmassIndex: 0, nx: 0.33, ny: 0.51, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1108 },
+      { id: 'n8', landmassIndex: 0, nx: 0.42, ny: 0.69, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1109 },
+      { id: 'n9', landmassIndex: 0, nx: 0.16, ny: 0.85, radius: 44, faction: 'neutral', type: 'standard', initialTroops: 6, maxTroops: 65, regenRate: 1.35, shapeSeed: 1110 },
+      { id: 'g1', landmassIndex: 0, nx: 0.43, ny: 0.57, radius: 50, faction: 'green', type: 'fortress', initialTroops: 20, maxTroops: 65, regenRate: 1.35, shapeSeed: 1111 },
+      { id: 'r1', landmassIndex: 0, nx: 0.32, ny: 0.85, radius: 50, faction: 'red', type: 'standard', initialTroops: 21, maxTroops: 65, regenRate: 1.35, shapeSeed: 1112 },
+    ],
+  }),
+
+  // LEVEL 12: Narrow Isthmus — 13 organic provinces (3 factions + offshore Harbor)
+  makeLevel({
+    id: 12,
+    regionId: 4,
+    regionName: 'Borealis',
+    subStageIndex: 2,
+    subStageTotal: 4,
+    opensHubAfterWin: false,
+    name: 'Narrow Isthmus',
+    subtitle: 'Bridge the northwest archipelago into the frozen neck',
+    isBoss: false,
+    aiFactions: [
+      {
+        faction: 'red',
+        personality: 'aggressor',
+        intervalMin: 3.6,
+        intervalMax: 5.0,
+        minTroopsToSend: 11,
+        initialDelay: 3.8,
+        coordinatedAttack: true,
+      },
+      {
+        faction: 'green',
+        personality: 'opportunist',
+        intervalMin: 3.8,
+        intervalMax: 5.2,
+        minTroopsToSend: 11,
+        initialDelay: 4.1,
+        coordinatedAttack: true,
+      },
+    ],
+    macroIslands: [
+      { id: 'p1', landmassIndex: 0, nx: 0.24, ny: 0.41, radius: 50, faction: 'player', type: 'standard', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1201 },
+      { id: 'n1', landmassIndex: 1, nx: 0.085, ny: 0.395, radius: 42, faction: 'neutral', type: 'harbor', initialTroops: 6, maxTroops: 65, regenRate: 1.35, shapeSeed: 1202 },
+      { id: 'n2', landmassIndex: 0, nx: 0.21, ny: 0.29, radius: 46, faction: 'neutral', type: 'harbor', initialTroops: 7, maxTroops: 65, regenRate: 1.35, shapeSeed: 1203 },
+      { id: 'n3', landmassIndex: 0, nx: 0.35, ny: 0.40, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 8, maxTroops: 65, regenRate: 1.35, shapeSeed: 1204 },
+      { id: 'n4', landmassIndex: 0, nx: 0.31, ny: 0.28, radius: 48, faction: 'neutral', type: 'fortress', initialTroops: 11, maxTroops: 65, regenRate: 1.35, shapeSeed: 1205 },
+      { id: 'n5', landmassIndex: 0, nx: 0.44, ny: 0.45, radius: 46, faction: 'neutral', type: 'fortress', initialTroops: 11, maxTroops: 65, regenRate: 1.35, shapeSeed: 1206 },
+      { id: 'n6', landmassIndex: 0, nx: 0.43, ny: 0.34, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1207 },
+      { id: 'n7', landmassIndex: 0, nx: 0.29, ny: 0.17, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1208 },
+      { id: 'n8', landmassIndex: 0, nx: 0.39, ny: 0.20, radius: 48, faction: 'neutral', type: 'harbor', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1209 },
+      { id: 'n9', landmassIndex: 0, nx: 0.48, ny: 0.26, radius: 46, faction: 'neutral', type: 'fortress', initialTroops: 12, maxTroops: 65, regenRate: 1.35, shapeSeed: 1210 },
+      { id: 'n10', landmassIndex: 0, nx: 0.35, ny: 0.15, radius: 44, faction: 'neutral', type: 'standard', initialTroops: 8, maxTroops: 65, regenRate: 1.35, shapeSeed: 1211 },
+      { id: 'g1', landmassIndex: 0, nx: 0.48, ny: 0.17, radius: 50, faction: 'green', type: 'fortress', initialTroops: 22, maxTroops: 65, regenRate: 1.35, shapeSeed: 1212 },
+      { id: 'r1', landmassIndex: 0, nx: 0.47, ny: 0.40, radius: 50, faction: 'red', type: 'standard', initialTroops: 22, maxTroops: 65, regenRate: 1.35, shapeSeed: 1213 },
+    ],
+  }),
+
+  // LEVEL 13: Ringed Sea-Fortress — 14 organic provinces (4 factions + southern Sea-Fortress isle)
+  makeLevel({
+    id: 13,
+    regionId: 4,
+    regionName: 'Borealis',
+    subStageIndex: 3,
+    subStageTotal: 4,
+    opensHubAfterWin: false,
+    name: 'Ringed Sea-Fortress',
+    subtitle: 'Anchor the southern sea-fortress and outflank three rivals',
+    isBoss: false,
+    aiFactions: [
+      {
+        faction: 'red',
+        personality: 'aggressor',
+        intervalMin: 3.5,
+        intervalMax: 4.9,
+        minTroopsToSend: 11,
+        initialDelay: 3.5,
+        coordinatedAttack: true,
+      },
+      {
+        faction: 'green',
+        personality: 'expander',
+        intervalMin: 3.7,
+        intervalMax: 5.1,
+        minTroopsToSend: 11,
+        initialDelay: 3.8,
+        coordinatedAttack: true,
+      },
+      {
+        faction: 'purple',
+        personality: 'opportunist',
+        intervalMin: 3.7,
+        intervalMax: 5.1,
+        minTroopsToSend: 11,
+        initialDelay: 4.0,
+        coordinatedAttack: true,
+      },
+    ],
+    macroIslands: [
+      { id: 'p1', landmassIndex: 0, nx: 0.53, ny: 0.75, radius: 48, faction: 'player', type: 'standard', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1301 },
+      { id: 'n1', landmassIndex: 1, nx: 0.585, ny: 0.94, radius: 42, faction: 'neutral', type: 'fortress', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1302 },
+      { id: 'n2', landmassIndex: 0, nx: 0.54, ny: 0.60, radius: 46, faction: 'neutral', type: 'harbor', initialTroops: 7, maxTroops: 65, regenRate: 1.35, shapeSeed: 1303 },
+      { id: 'n3', landmassIndex: 0, nx: 0.63, ny: 0.79, radius: 46, faction: 'neutral', type: 'harbor', initialTroops: 8, maxTroops: 65, regenRate: 1.35, shapeSeed: 1304 },
+      { id: 'n4', landmassIndex: 0, nx: 0.64, ny: 0.68, radius: 48, faction: 'neutral', type: 'fortress', initialTroops: 11, maxTroops: 65, regenRate: 1.35, shapeSeed: 1305 },
+      { id: 'n5', landmassIndex: 0, nx: 0.65, ny: 0.57, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1306 },
+      { id: 'n6', landmassIndex: 0, nx: 0.74, ny: 0.81, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1307 },
+      { id: 'n7', landmassIndex: 0, nx: 0.75, ny: 0.70, radius: 48, faction: 'neutral', type: 'fortress', initialTroops: 12, maxTroops: 65, regenRate: 1.35, shapeSeed: 1308 },
+      { id: 'n8', landmassIndex: 0, nx: 0.76, ny: 0.58, radius: 46, faction: 'neutral', type: 'harbor', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1309 },
+      { id: 'n9', landmassIndex: 0, nx: 0.85, ny: 0.69, radius: 46, faction: 'neutral', type: 'fortress', initialTroops: 12, maxTroops: 65, regenRate: 1.35, shapeSeed: 1310 },
+      { id: 'n10', landmassIndex: 0, nx: 0.58, ny: 0.69, radius: 44, faction: 'neutral', type: 'standard', initialTroops: 8, maxTroops: 65, regenRate: 1.35, shapeSeed: 1311 },
+      { id: 'g1', landmassIndex: 0, nx: 0.85, ny: 0.58, radius: 48, faction: 'green', type: 'standard', initialTroops: 22, maxTroops: 65, regenRate: 1.35, shapeSeed: 1312 },
+      { id: 'r1', landmassIndex: 0, nx: 0.87, ny: 0.77, radius: 48, faction: 'red', type: 'fortress', initialTroops: 22, maxTroops: 65, regenRate: 1.35, shapeSeed: 1313 },
+      { id: 'v1', landmassIndex: 0, nx: 0.79, ny: 0.82, radius: 48, faction: 'purple', type: 'standard', initialTroops: 21, maxTroops: 65, regenRate: 1.35, shapeSeed: 1314 },
+    ],
+  }),
+
+  // LEVEL 14: BOSS — Borealis Grand Finale (15 organic provinces, 4 factions, Citadel Boss 50 + 2 offshore Harbors)
+  makeLevel({
+    id: 14,
+    regionId: 4,
+    regionName: 'Borealis',
+    subStageIndex: 4,
+    subStageTotal: 4,
+    opensHubAfterWin: true,
+    name: 'Borealis Crown',
+    subtitle: 'Shatter the Northern Citadel to unlock World Tour Tier II!',
+    isBoss: true,
+    aiFactions: [
+      {
+        faction: 'red',
+        personality: 'aggressor',
+        intervalMin: 3.4,
+        intervalMax: 4.8,
+        minTroopsToSend: 11,
+        initialDelay: 3.5,
+        coordinatedAttack: true,
+      },
+      {
+        faction: 'green',
+        personality: 'opportunist',
+        intervalMin: 3.6,
+        intervalMax: 5.0,
+        minTroopsToSend: 11,
+        initialDelay: 3.8,
+        coordinatedAttack: true,
+      },
+      {
+        faction: 'purple',
+        personality: 'aggressor',
+        intervalMin: 3.6,
+        intervalMax: 5.0,
+        minTroopsToSend: 11,
+        initialDelay: 4.0,
+        coordinatedAttack: true,
+      },
+    ],
+    macroIslands: [
+      { id: 'c0', landmassIndex: 0, nx: 0.73, ny: 0.30, radius: 58, faction: 'red', type: 'citadel', initialTroops: 50, maxTroops: 95, regenRate: 1.35, shapeSeed: 1401 },
+      { id: 'p1', landmassIndex: 0, nx: 0.56, ny: 0.46, radius: 48, faction: 'player', type: 'standard', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1402 },
+      { id: 'n1', landmassIndex: 1, nx: 0.985, ny: 0.215, radius: 42, faction: 'neutral', type: 'harbor', initialTroops: 8, maxTroops: 65, regenRate: 1.35, shapeSeed: 1403 },
+      { id: 'n2', landmassIndex: 2, nx: 0.995, ny: 0.465, radius: 42, faction: 'neutral', type: 'harbor', initialTroops: 8, maxTroops: 65, regenRate: 1.35, shapeSeed: 1404 },
+      { id: 'n3', landmassIndex: 0, nx: 0.66, ny: 0.47, radius: 46, faction: 'neutral', type: 'harbor', initialTroops: 8, maxTroops: 65, regenRate: 1.35, shapeSeed: 1405 },
+      { id: 'n4', landmassIndex: 0, nx: 0.58, ny: 0.34, radius: 46, faction: 'neutral', type: 'fortress', initialTroops: 11, maxTroops: 65, regenRate: 1.35, shapeSeed: 1406 },
+      { id: 'n5', landmassIndex: 0, nx: 0.64, ny: 0.22, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1407 },
+      { id: 'n6', landmassIndex: 0, nx: 0.75, ny: 0.44, radius: 46, faction: 'neutral', type: 'fortress', initialTroops: 12, maxTroops: 65, regenRate: 1.35, shapeSeed: 1408 },
+      { id: 'n7', landmassIndex: 0, nx: 0.85, ny: 0.39, radius: 46, faction: 'neutral', type: 'standard', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1409 },
+      { id: 'n8', landmassIndex: 0, nx: 0.84, ny: 0.27, radius: 46, faction: 'neutral', type: 'fortress', initialTroops: 12, maxTroops: 65, regenRate: 1.35, shapeSeed: 1410 },
+      { id: 'n9', landmassIndex: 0, nx: 0.72, ny: 0.14, radius: 44, faction: 'neutral', type: 'harbor', initialTroops: 10, maxTroops: 65, regenRate: 1.35, shapeSeed: 1411 },
+      { id: 'n10', landmassIndex: 0, nx: 0.67, ny: 0.37, radius: 44, faction: 'neutral', type: 'standard', initialTroops: 9, maxTroops: 65, regenRate: 1.35, shapeSeed: 1412 },
+      { id: 'g1', landmassIndex: 0, nx: 0.55, ny: 0.19, radius: 48, faction: 'green', type: 'standard', initialTroops: 23, maxTroops: 65, regenRate: 1.35, shapeSeed: 1413 },
+      { id: 'r2', landmassIndex: 0, nx: 0.84, ny: 0.18, radius: 48, faction: 'red', type: 'fortress', initialTroops: 20, maxTroops: 65, regenRate: 1.35, shapeSeed: 1414 },
+      { id: 'v1', landmassIndex: 0, nx: 0.87, ny: 0.48, radius: 48, faction: 'purple', type: 'standard', initialTroops: 23, maxTroops: 65, regenRate: 1.35, shapeSeed: 1415 },
     ],
   }),
 ];

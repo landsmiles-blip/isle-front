@@ -30,9 +30,13 @@ export interface RegionSliceDef {
   extraPolygons?: readonly (readonly Point2D[])[];
 }
 
+export type RegionId = 1 | 2 | 3 | 4;
+
+export type RegionName = 'Arcadia' | 'Solaria' | 'Veridia' | 'Borealis';
+
 export interface RegionContinentDef {
-  regionId: 1 | 2 | 3;
-  regionName: 'Arcadia' | 'Solaria' | 'Veridia';
+  regionId: RegionId;
+  regionName: RegionName;
   regionSeed: number;
   levelIds: readonly number[];
   slices: readonly RegionSliceDef[];
@@ -64,8 +68,8 @@ export interface IslandConfig {
 
 export interface LevelConfig {
   id: number;
-  regionId: 1 | 2 | 3;
-  regionName: 'Arcadia' | 'Solaria' | 'Veridia';
+  regionId: RegionId;
+  regionName: RegionName;
   subStageIndex: number;
   subStageTotal: number;
   opensHubAfterWin: boolean;
@@ -193,7 +197,7 @@ export interface ViewportTransform {
 export function computeViewport(viewW: number, viewH: number): ViewportTransform {
   const safeW = Math.max(1, viewW);
   const safeH = Math.max(1, viewH);
-  const topPad = Math.max(58, safeH * 0.085);
+  const topPad = Math.max(76, safeH * 0.095);
   const bottomPad = Math.max(20, safeH * 0.04);
   const sidePad = Math.max(16, safeW * 0.04);
 

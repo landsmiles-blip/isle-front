@@ -67,6 +67,25 @@ body,
   display: none;
 }
 
+.hud-level-pill {
+  margin: 5px auto 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+  color: #475569;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  width: fit-content;
+  pointer-events: none;
+}
+
+.hud-level-pill.is-hidden {
+  display: none;
+}
+
 .hud-icon-btn {
   flex-shrink: 0;
   display: inline-flex;

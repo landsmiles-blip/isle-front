@@ -14,7 +14,7 @@ import {
   STORAGE_KEY,
   type SavedProgress,
 } from './game/storage';
-import type { PinSkinId, UpgradeState } from './game/types';
+import type { LevelConfig, PinSkinId, UpgradeState } from './game/types';
 import { PointerController } from './input/pointerController';
 import { BridgeAdapter } from './platform/bridgeAdapter';
 import { CanvasRenderer } from './render/canvasRenderer';
@@ -99,9 +99,17 @@ async function boot(): Promise<void> {
   platformPaused = bridge.isPaused();
   sound.setSuspended(platformPaused);
 
+  const getMercyGraceSeconds = (levelId: number): number =>
+    progress.lastLossLevelId === levelId && progress.consecutiveLossesOnLevel >= 2 ? 2.0 : 0;
+
   let activeLevelNum = queryLevel ?? progress.currentLevel;
   const initialLevel = getLevelByNumber(activeLevelNum);
-  const sim = new Simulation(initialLevel, toUpgradeState(progress));
+  const sim = new Simulation(
+    initialLevel,
+    toUpgradeState(progress),
+    progress.worldTourTier,
+    getMercyGraceSeconds(initialLevel.id),
+  );
   simulation = sim;
 
   const renderer = new CanvasRenderer(canvasEl);
@@ -133,7 +141,12 @@ async function boot(): Promise<void> {
     },
   });
 
-  const startLevel = (levelNum: number, persistCurrent: boolean, fromHub = false): void => {
+  const startLevel = (
+    levelNum: number,
+    persistCurrent: boolean,
+    transition: 'settle' | 'flyZoom' | 'pan' = 'settle',
+    prevLevel?: LevelConfig,
+  ): void => {
     activeLevelNum = levelNum;
     const cfg = getLevelByNumber(levelNum);
     if (persistCurrent) {
@@ -143,16 +156,18 @@ async function boot(): Promise<void> {
     }
 
     outcomeRecordedForLevel = false;
-    sim.reset(cfg, toUpgradeState(progress));
+    sim.reset(cfg, toUpgradeState(progress), progress.worldTourTier, getMercyGraceSeconds(cfg.id));
     pointer.reset();
     renderer.clearEffects();
-    if (fromHub) {
+    if (transition === 'flyZoom') {
       renderer.triggerHubFlyZoom(cfg);
+    } else if (transition === 'pan' && prevLevel) {
+      renderer.triggerInterSlicePan(prevLevel, cfg);
     } else {
       renderer.triggerIntroSettle();
     }
     renderer.setSelectedSkin(progress.selectedSkin);
-    hud?.setLevel(cfg, fromHub);
+    hud?.setLevel(cfg, transition === 'flyZoom');
     hud?.update(sim.getBalance());
     bridge.sendLevelStarted(cfg.id);
     if (!platformPaused) {
@@ -190,7 +205,7 @@ async function boot(): Promise<void> {
     totalLevels: TOTAL_LEVELS,
     initialMuted: sound.isMuted(),
     onRestart: () => {
-      startLevel(activeLevelNum, false, false);
+      startLevel(activeLevelNum, false, 'settle');
     },
     onToggleMute: () => {
       const effectiveMuted = sound.toggleMute();
@@ -204,21 +219,28 @@ async function boot(): Promise<void> {
       hud?.showHub(getLevelByNumber(activeLevelNum), progress);
     },
     onTapPlay: () => {
-      startLevel(activeLevelNum, true, true);
+      startLevel(activeLevelNum, true, 'flyZoom');
     },
     onContinueFromGift: () => {
       const nextNum = completedLevelConfig.id >= TOTAL_LEVELS ? 1 : completedLevelConfig.id + 1;
+      const nextCfg = getLevelByNumber(nextNum);
       if (completedLevelConfig.opensHubAfterWin) {
         activeLevelNum = nextNum;
         progress.currentLevel = nextNum;
         persistProgress();
-        const nextCfg = getLevelByNumber(nextNum);
-        sim.reset(nextCfg, toUpgradeState(progress));
+        sim.reset(
+          nextCfg,
+          toUpgradeState(progress),
+          progress.worldTourTier,
+          getMercyGraceSeconds(nextNum),
+        );
         renderer.clearEffects();
         hud?.update(sim.getBalance());
         hud?.showHub(nextCfg, progress);
+      } else if (nextCfg.regionId === completedLevelConfig.regionId) {
+        startLevel(nextNum, true, 'pan', completedLevelConfig);
       } else {
-        startLevel(nextNum, true, false);
+        startLevel(nextNum, true, 'settle');
       }
     },
     onClaimGift: () => {
@@ -286,7 +308,12 @@ async function boot(): Promise<void> {
       platformPaused,
       soundMuted: sound.isMuted(),
       warChestCoins: getScaledWarChestCoins(progress),
+      worldTourTier: progress.worldTourTier,
+      consecutiveLossesOnLevel: progress.consecutiveLossesOnLevel,
+      appliedMercyGraceSeconds: sim.appliedMercyGraceSeconds,
+      aiInitialDelayRed: sim.getAiInitialDelay('red'),
       flyZoom: renderer.getFlyZoomState(),
+      cameraPan: renderer.getCameraPanState(),
       bridge: bridge.getDebugState(),
       regenRates: sim.getEffectiveRegenRates(),
       macroSlices: getRegionContinent(sim.level.regionId).slices.map((s) => ({
@@ -303,7 +330,7 @@ async function boot(): Promise<void> {
         !sim.hasPlayerDispatched &&
         !pointer.getDragState().active &&
         sim.gameState === 'playing' &&
-        !renderer.getFlyZoomState().active,
+        !renderer.getCameraPanState().active,
       progress: { ...progress },
     }),
     getViewport: () => renderer.getViewport(),
@@ -333,6 +360,8 @@ async function boot(): Promise<void> {
         if (sim.gameState === 'victory') {
           bridge.sendLevelCompleted(sim.level.id);
           progress.winStreak += 1;
+          progress.consecutiveLossesOnLevel = 0;
+          progress.lastLossLevelId = 0;
           const reward = getVictoryCoins(
             sim.level.id,
             progress.coinBonusLvl,
@@ -340,14 +369,26 @@ async function boot(): Promise<void> {
           );
           progress.coins += reward;
           progress.giftProgress = Math.min(4, progress.giftProgress + 1);
-          const unlockedNext = Math.min(TOTAL_LEVELS, sim.level.id + 1);
-          progress.highestUnlocked = Math.max(progress.highestUnlocked, unlockedNext);
-          progress.currentLevel = sim.level.id >= TOTAL_LEVELS ? 1 : unlockedNext;
+          if (sim.level.id >= TOTAL_LEVELS) {
+            progress.worldTourTier += 1;
+            progress.highestUnlocked = TOTAL_LEVELS;
+            progress.currentLevel = 1;
+          } else {
+            const unlockedNext = Math.min(TOTAL_LEVELS, sim.level.id + 1);
+            progress.highestUnlocked = Math.max(progress.highestUnlocked, unlockedNext);
+            progress.currentLevel = unlockedNext;
+          }
           persistProgress();
           hud?.showOutcome('victory', reward, sim.level, progress);
         } else {
           bridge.sendLevelFailed(sim.level.id);
           progress.winStreak = 0;
+          if (progress.lastLossLevelId === sim.level.id) {
+            progress.consecutiveLossesOnLevel += 1;
+          } else {
+            progress.lastLossLevelId = sim.level.id;
+            progress.consecutiveLossesOnLevel = 1;
+          }
           const consolation = getDefeatCoins(sim.level.id, progress.coinBonusLvl);
           progress.coins += consolation;
           persistProgress();

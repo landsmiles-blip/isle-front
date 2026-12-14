@@ -7,6 +7,7 @@ import {
 } from './storage';
 import {
   ENEMY_FACTIONS,
+  type EnemyFaction,
   type Faction,
   type FactionBalance,
   type GameState,
@@ -44,6 +45,8 @@ export class Simulation {
   public streams: TroopStream[] = [];
   public units: TroopUnit[] = [];
   public gameState: GameState = 'playing';
+  public worldTourTier = 1;
+  public appliedMercyGraceSeconds = 0;
   public elapsedTime = 0;
   public hasPlayerDispatched = false;
   public clashCount = 0;
@@ -57,14 +60,26 @@ export class Simulation {
   private nextStreamId = 1;
   private nextUnitId = 1;
 
-  constructor(level: LevelConfig, upgrades: UpgradeState = DEFAULT_UPGRADES) {
+  constructor(
+    level: LevelConfig,
+    upgrades: UpgradeState = DEFAULT_UPGRADES,
+    worldTourTier = 1,
+    extraAiGraceSeconds = 0,
+  ) {
     this.level = level;
-    this.reset(level, upgrades);
+    this.reset(level, upgrades, worldTourTier, extraAiGraceSeconds);
   }
 
-  public reset(level: LevelConfig = this.level, upgrades: UpgradeState = this.upgrades): void {
+  public reset(
+    level: LevelConfig = this.level,
+    upgrades: UpgradeState = this.upgrades,
+    worldTourTier = this.worldTourTier,
+    extraAiGraceSeconds = 0,
+  ): void {
     this.level = level;
     this.upgrades = { ...upgrades };
+    this.worldTourTier = Math.max(1, Math.floor(worldTourTier));
+    this.appliedMercyGraceSeconds = Math.max(0, extraAiGraceSeconds);
 
     const voronoiMap = computeOrganicLevelVoronoi(level);
     const playerStartUnits = getPlayerStartUnits(this.upgrades.startUnitsLvl);
@@ -98,7 +113,7 @@ export class Simulation {
     }
     this.activeEnemyFactions = ENEMY_FACTIONS.filter((f) => presentEnemies.has(f));
 
-    this.ai.reset(level.aiFactions);
+    this.ai.reset(level.aiFactions, this.appliedMercyGraceSeconds);
     this.streams = [];
     this.units = [];
     this.events = [];
@@ -116,10 +131,14 @@ export class Simulation {
     return this.islandById.get(id);
   }
 
+  public getAiInitialDelay(faction: EnemyFaction): number | undefined {
+    return this.ai.getRemainingDelay(faction);
+  }
+
   public getEffectiveRegenRates(): { player: number; ai: number } {
     return {
       player: getPlayerProduceSpeed(this.upgrades.produceSpeedLvl),
-      ai: getRegionalAiRegenRate(this.level.regionId),
+      ai: getRegionalAiRegenRate(this.level.regionId, this.worldTourTier),
     };
   }
 
@@ -288,7 +307,7 @@ export class Simulation {
     }
 
     const playerRate = getPlayerProduceSpeed(this.upgrades.produceSpeedLvl);
-    const aiRate = getRegionalAiRegenRate(this.level.regionId);
+    const aiRate = getRegionalAiRegenRate(this.level.regionId, this.worldTourTier);
 
     for (const island of this.islands) {
       if (island.captureAnim > 0) {

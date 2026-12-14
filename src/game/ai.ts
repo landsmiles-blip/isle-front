@@ -10,11 +10,12 @@ export class AiController {
   private configs: AiFactionConfig[] = [];
   private timers = new Map<EnemyFaction, number>();
 
-  public reset(aiFactions: AiFactionConfig[]): void {
+  public reset(aiFactions: AiFactionConfig[], extraGraceSeconds = 0): void {
     this.configs = aiFactions;
     this.timers.clear();
+    const grace = Math.max(0, extraGraceSeconds);
     for (const cfg of aiFactions) {
-      this.timers.set(cfg.faction, cfg.initialDelay);
+      this.timers.set(cfg.faction, cfg.initialDelay + grace);
     }
   }
 

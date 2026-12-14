@@ -1,10 +1,13 @@
-import { PIN_SKIN_ORDER, type PinSkinId, type UpgradeState } from './types';
+import { PIN_SKIN_ORDER, type PinSkinId, type RegionId, type UpgradeState } from './types';
 
 export const STORAGE_KEY = 'islefront_progress_v2';
 
 export interface SavedProgress extends UpgradeState {
   currentLevel: number;
   highestUnlocked: number;
+  worldTourTier: number;
+  consecutiveLossesOnLevel: number;
+  lastLossLevelId: number;
   coins: number;
   winStreak: number;
   giftProgress: number;
@@ -16,6 +19,9 @@ export interface SavedProgress extends UpgradeState {
 const DEFAULT_PROGRESS: SavedProgress = {
   currentLevel: 1,
   highestUnlocked: 1,
+  worldTourTier: 1,
+  consecutiveLossesOnLevel: 0,
+  lastLossLevelId: 0,
   coins: 0,
   winStreak: 0,
   giftProgress: 0,
@@ -69,6 +75,9 @@ export function sanitizeLoadedProgress(rawObj: unknown, maxLevel: number): Saved
   return {
     currentLevel,
     highestUnlocked,
+    worldTourTier: clampInt(parsed.worldTourTier, 1, 99, 1),
+    consecutiveLossesOnLevel: clampInt(parsed.consecutiveLossesOnLevel, 0, 99, 0),
+    lastLossLevelId: clampInt(parsed.lastLossLevelId, 0, 99, 0),
     coins: clampInt(parsed.coins, 0, 9999999, 0),
     winStreak: clampInt(parsed.winStreak, 0, 999, 0),
     giftProgress: clampInt(parsed.giftProgress, 0, 4, 0),
@@ -130,14 +139,17 @@ export function getPlayerStartUnits(startUnitsLvl: number): number {
   return 16 + (lvl - 4);
 }
 
-export function getRegionalAiRegenRate(regionId: 1 | 2 | 3): number {
-  if (regionId === 1) {
-    return 1.0;
-  }
+export function getRegionalAiRegenRate(regionId: RegionId, worldTourTier = 1): number {
+  let base = 1.0;
   if (regionId === 2) {
-    return 1.15;
+    base = 1.15;
+  } else if (regionId === 3) {
+    base = 1.3;
+  } else if (regionId === 4) {
+    base = 1.35;
   }
-  return 1.3;
+  const tierMult = 1 + Math.max(0, Math.floor(worldTourTier) - 1) * 0.1;
+  return Number((base * tierMult).toFixed(3));
 }
 
 export function getPlayerProduceSpeed(produceSpeedLvl: number): number {

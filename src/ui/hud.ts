@@ -84,6 +84,7 @@ export class HudController {
   private readonly options: HudOptions;
 
   private readonly topBarEl: HTMLElement;
+  private readonly levelPillEl: HTMLElement;
   private readonly barEl: HTMLElement;
   private readonly muteBtnEl: HTMLButtonElement;
   private readonly overlayHostEl: HTMLElement;
@@ -113,10 +114,12 @@ export class HudController {
           <button type="button" class="hud-icon-btn" id="btn-restart" aria-label="Restart Level">&#8635;</button>
         </div>
       </div>
+      <div class="hud-level-pill" id="hud-level-pill">LVL 1</div>
       <div class="overlay-host is-hidden" id="overlay-host"></div>
     `;
 
     this.topBarEl = this.queryRequired('#hud-top-bar');
+    this.levelPillEl = this.queryRequired('#hud-level-pill');
     this.barEl = this.queryRequired('#hud-balance-bar');
     this.muteBtnEl = this.queryRequired('#btn-mute') as HTMLButtonElement;
     this.overlayHostEl = this.queryRequired('#overlay-host');
@@ -133,8 +136,9 @@ export class HudController {
     return this.overlayMode;
   }
 
-  public setLevel(_level: LevelConfig, fadeFromHub = false): void {
+  public setLevel(level: LevelConfig, fadeFromHub = false): void {
     this.lastSignature = '';
+    this.levelPillEl.textContent = `LVL ${level.id}`;
     if (fadeFromHub) {
       this.fadeOutHub();
     } else {
@@ -184,6 +188,7 @@ export class HudController {
     this.lastOutcomeCoins = coinsEarned;
     this.overlayMode = outcome;
     this.topBarEl.classList.remove('is-hidden');
+    this.levelPillEl.classList.remove('is-hidden');
     this.overlayHostEl.classList.remove('is-hub-fullscreen');
 
     const isVictory = outcome === 'victory';
@@ -344,6 +349,7 @@ export class HudController {
     this.latestProgress = progress;
     this.overlayMode = 'hub';
     this.topBarEl.classList.add('is-hidden');
+    this.levelPillEl.classList.add('is-hidden');
     this.overlayHostEl.classList.remove('is-hub-exiting');
     this.overlayHostEl.classList.add('is-hub-fullscreen');
 
@@ -368,7 +374,7 @@ export class HudController {
           <span class="coin-dot">$</span>
           <span id="hub-coins-val">${progress.coins}</span>
         </div>
-        <div class="hub-fs-stage-pill">${upcomingLevel.regionName} · Stage ${upcomingLevel.id}/${this.totalLevels}</div>
+        <div class="hub-fs-stage-pill">${upcomingLevel.regionName} · Stage ${upcomingLevel.id}/${this.totalLevels}${progress.worldTourTier >= 2 ? ` · T${progress.worldTourTier}` : ''}</div>
         <div class="hub-skin-row">${skinButtonsHtml}</div>
       </div>
 
@@ -433,6 +439,7 @@ export class HudController {
     this.stopRollup();
     this.overlayMode = 'playing';
     this.topBarEl.classList.remove('is-hidden');
+    this.levelPillEl.classList.remove('is-hidden');
     this.overlayHostEl.classList.add('is-hub-exiting');
     window.setTimeout(() => {
       if (this.overlayMode === 'playing' && this.overlayHostEl.classList.contains('is-hub-exiting')) {
@@ -447,6 +454,7 @@ export class HudController {
     this.stopRollup();
     this.overlayMode = 'playing';
     this.topBarEl.classList.remove('is-hidden');
+    this.levelPillEl.classList.remove('is-hidden');
     this.overlayHostEl.classList.remove('is-hub-fullscreen', 'is-hub-exiting');
     this.overlayHostEl.classList.add('is-hidden');
     this.overlayHostEl.innerHTML = '';
